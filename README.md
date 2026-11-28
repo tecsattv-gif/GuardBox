@@ -43,6 +43,13 @@ Por isso um ESP32 original liga-se ao DTCO e passa os dados à placa pela serial
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
 Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido (consentimento ITS).
 
+## Aviso de velocidade excedida
+
+- Contagem de **1 minuto** (ajustável de 30 a 60 s nos Ajustes) ao passar do limite (90 km/h no caminhão, ajustável de 85 a 100).
+- **Bipe no início** da contagem.
+- Nos **últimos 20 segundos**: bipe intermitente (1 por segundo) até voltar ao limite.
+- No fim: bipe longo e "Tempo excedido"; fica registado como infração.
+
 ## Som
 
 `sounds/bip.wav` é o mesmo bipe do TacoGuard e do SpeedGuard (0,4 s, 44,1 kHz mono). Vai ser usado em todos os avisos da placa, pelo alto-falante do conector 2.
