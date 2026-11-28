@@ -12,6 +12,8 @@ Autor: Luiz Alberto Cardoso — tecsattv@gmail.com
 | GPS | u-blox **MAX-M10S** (GOOUUU) com antena ativa LNA 2 estágios |
 | Cabo | JST **MX 1.25 mm, 4 pinos** |
 | Alimentação | Carregador de isqueiro 12/24 V → USB-C (conector 4 da placa) |
+| Ponte para o tacógrafo | **ESP32-WROOM-32D** DevKitC (ESP32 original, com Bluetooth clássico) |
+| Fios da ponte | Jumpers fêmea-fêmea 20 cm |
 
 ## Ligação do GPS (conector 9 – MX1.25 4P UART)
 
@@ -25,6 +27,21 @@ Autor: Luiz Alberto Cardoso — tecsattv@gmail.com
 ⚠️ Os pinos do conector 9 ainda têm de ser confirmados pelo esquema da Guition. Não use o conector 7 (UART0, gravação/depuração).
 
 A antena vai colada no para-brisa, virada para cima, longe do canto da antena Wi-Fi da placa.
+
+## Ponte para o tacógrafo (VDO DTCO)
+
+O tacógrafo (DTCO-20876740) usa **Bluetooth clássico**; o ESP32-C6 da placa só tem BLE.
+Por isso um ESP32 original liga-se ao DTCO e passa os dados à placa pela serial.
+
+| ESP32 (ponte) | JC4880P443 (barra de pinos 2×13) |
+|---|---|
+| 5V | 5V |
+| GND | GND |
+| GPIO17 (TX2) | GPIO29 (RX da placa) |
+| GPIO16 (RX2) | GPIO28 (TX da placa) |
+
+Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
+Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido (consentimento ITS).
 
 ## Estado
 
