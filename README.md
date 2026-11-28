@@ -43,6 +43,10 @@ Por isso um ESP32 original liga-se ao DTCO e passa os dados à placa pela serial
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
 Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido (consentimento ITS).
 
+## Som
+
+`sounds/bip.wav` é o mesmo bipe do TacoGuard e do SpeedGuard (0,4 s, 44,1 kHz mono). Vai ser usado em todos os avisos da placa, pelo alto-falante do conector 2.
+
 ## Estado
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
