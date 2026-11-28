@@ -50,6 +50,19 @@ Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido 
 - Nos **últimos 20 segundos**: bipe intermitente (1 por segundo) até voltar ao limite.
 - No fim: bipe longo e "Tempo excedido"; fica registado como infração.
 
+## Vozes
+
+A placa não tem sintetizador de voz: as frases são **gravadas antes** (voz feminina e masculina, em PT, EN, ES e FR) e guardadas como arquivos no cartão SD. A placa só toca o arquivo certo pelo alto-falante.
+
+Frases previstas:
+- "Atenção. Velocidade acima de 90" (início da contagem)
+- "Faltam vinte segundos"
+- "Velocidade excedida. Tempo excedido"
+- "Radar a mil metros. Limite 90" · "Quinhentos metros" · "Radar"
+- "Caminhão parado. Pausa, martelo ou carga?"
+
+Nos Ajustes: tipo de aviso Voz / Bipe / Mudo e voz Feminina / Masculina.
+
 ## Som
 
 `sounds/bip.wav` é o mesmo bipe do TacoGuard e do SpeedGuard (0,4 s, 44,1 kHz mono). Vai ser usado em todos os avisos da placa, pelo alto-falante do conector 2.
