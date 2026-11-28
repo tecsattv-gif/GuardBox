@@ -1,0 +1,28 @@
+name: Build GuardBox
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar (ESP-IDF v5.4, ESP32-P4)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.4.2
+          target: esp32p4
+          command: |
+            idf.py build && cd build && esptool.py --chip esp32p4 merge_bin -o guardbox-completo.bin @flash_args
+
+      - name: Publicar arquivos
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardbox-firmware
+          path: |
+            build/guardbox-completo.bin
+            build/guardbox.bin

@@ -1,0 +1,25 @@
+menu "GuardBox"
+
+    config GUARDBOX_GPS_UART_NUM
+        int "UART usado pelo GPS"
+        range 1 4
+        default 1
+
+    config GUARDBOX_GPS_TX_PIN
+        int "Pino TX da placa (vai ao RX do GPS) - conector 9"
+        default 32
+        help
+            A confirmar pelo esquema da Guition JC4880P443 (conector 9, MX1.25 4P UART).
+
+    config GUARDBOX_GPS_RX_PIN
+        int "Pino RX da placa (vem do TX do GPS) - conector 9"
+        default 33
+        help
+            A confirmar pelo esquema da Guition JC4880P443 (conector 9, MX1.25 4P UART).
+
+    config GUARDBOX_GPS_RATE_HZ
+        int "Frequencia do GPS (Hz)"
+        range 1 10
+        default 10
+
+endmenu

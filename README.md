@@ -1,1 +1,45 @@
 # GuardBox
+
+SpeedGuard (alerta de radares) + TacoGuard (horas do tacógrafo) num aparelho dedicado para o caminhão, com tela de 4.3" e GPS próprio. Não depende do celular.
+
+Autor: Luiz Alberto Cardoso — tecsattv@gmail.com
+
+## Peças
+
+| Peça | Modelo |
+|---|---|
+| Placa com tela | Guition **JC4880P443C** (ESP32-P4 + ESP32-C6, 4.3" 480×800 IPS touch, 32 MB PSRAM, 16 MB flash) |
+| GPS | u-blox **MAX-M10S** (GOOUUU) com antena ativa LNA 2 estágios |
+| Cabo | JST **MX 1.25 mm, 4 pinos** |
+| Alimentação | Carregador de isqueiro 12/24 V → USB-C (conector 4 da placa) |
+
+## Ligação do GPS (conector 9 – MX1.25 4P UART)
+
+| GPS | Placa |
+|---|---|
+| VCC | 3,3 V (ou 5 V) do conector 9 |
+| GND | GND |
+| TX | RX da placa |
+| RX | TX da placa |
+
+⚠️ Os pinos do conector 9 ainda têm de ser confirmados pelo esquema da Guition. Não use o conector 7 (UART0, gravação/depuração).
+
+A antena vai colada no para-brisa, virada para cima, longe do canto da antena Wi-Fi da placa.
+
+## Estado
+
+- **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
+
+## Próximas etapas
+
+1. Tela (LVGL) com a velocidade grande e os satélites
+2. TacoGuard: martelo ao parar, 4h30, 9/10 h, amplitude 13/15 h, aviso de 90 km/h com bipe
+3. SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m
+4. Sincronização com Firebase e com o celular (Wi-Fi / Bluetooth)
+
+## Compilar
+
+O GitHub compila sozinho a cada envio (aba **Actions** → artefato `guardbox-firmware`).
+`guardbox-completo.bin` grava-se de uma vez no endereço `0x0` (ex.: ESP Web Flasher no Chrome, pelo USB-C).
+
+Localmente: ESP-IDF v5.4 → `idf.py set-target esp32p4 && idf.py build flash monitor`.
