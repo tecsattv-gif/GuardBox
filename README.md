@@ -78,6 +78,13 @@ Nos Ajustes: tipo de aviso Voz / Bipe / Mudo e voz Feminina / Masculina.
 3. SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m
 4. Sincronização com Firebase e com o celular (Wi-Fi / Bluetooth)
 
+## Adicionar parks pela placa
+
+- Botão **"+ Adicionar park aqui"** na aba Parks: grava a posição GPS atual, a via e o sentido.
+- Nome (teclado na tela; se ficar vazio usa "Park 1", "Park 2"…), tipo (Park / Posto / Área) e o que tem (chuveiro, segurança, restaurante).
+- Fica guardado no cartão SD e aparece logo na lista dos próximos parks, marcado como seu.
+- No próximo Wi-Fi sincroniza com a base de parks partilhada (Firebase) e com o celular.
+
 ## Atualização automática (pelo ar)
 
 - A **primeira gravação** é pelo USB-C (conector 4) com um computador (ESP Tool no Chrome/Edge, `guardbox-completo.bin` no endereço `0x0`).
