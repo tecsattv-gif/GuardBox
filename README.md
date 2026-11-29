@@ -78,6 +78,14 @@ Nos Ajustes: tipo de aviso Voz / Bipe / Mudo e voz Feminina / Masculina.
 3. SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m
 4. Sincronização com Firebase e com o celular (Wi-Fi / Bluetooth)
 
+## Reportar radares e avisos pela placa
+
+- Botão **"Reportar"** na tela Radar: grava a posição GPS atual, a via e o sentido.
+- Tipos: **Radar móvel** (com o limite já pronto para tocar: 50 a 130 km/h), **Polícia, Acidente, Fila, Obra, Perigo**.
+- Avisos (polícia, acidente, fila, obra, perigo) somem sozinhos em **6 h**.
+- Radar móvel: após **48 h**, quem passa no local recebe a pergunta "Ainda está lá?" — *Sim* mantém por mais 48 h, *Não* remove para todos; sem resposta continua ativo.
+- Partilhado com todos pelo Firebase do SpeedGuard no próximo Wi-Fi.
+
 ## Adicionar parks pela placa
 
 - Botão **"+ Adicionar park aqui"** na aba Parks: grava a posição GPS atual, a via e o sentido.
