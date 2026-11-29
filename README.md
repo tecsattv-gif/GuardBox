@@ -63,6 +63,9 @@ Frases previstas:
 
 Nos Ajustes: tipo de aviso Voz / Bipe / Mudo e voz Feminina / Masculina.
 
+Todas as vozes são em **português do Brasil**. Para gerá-las com as vozes do Windows (Maria, Daniel, Francisca…):
+`tools/gerar_vozes.bat` (clique duplo) → cria `GuardBox_vozes` e `GuardBox_vozes.zip` na Área de Trabalho, uma pasta por voz, 44 frases em pedaços (tipo de radar + distância + limite são juntados pela placa).
+
 ## Tela de início (splash)
 
 Ao ligar a placa (ignição), durante **4 segundos**:
