@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -26,3 +29,17 @@ jobs:
           path: |
             build/guardbox-completo.bin
             build/guardbox.bin
+
+      - name: Ler versão
+        id: ver
+        run: echo "v=$(grep -oP 'GUARDBOX_VERSION "\K[^"]+' main/main.c)" >> "$GITHUB_OUTPUT"
+
+      - name: Publicar versão (usada pela atualização automática)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.v }}
+          name: GuardBox v${{ steps.ver.outputs.v }}
+          make_latest: true
+          files: |
+            build/guardbox.bin
+            build/guardbox-completo.bin

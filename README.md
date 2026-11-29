@@ -78,6 +78,13 @@ Nos Ajustes: tipo de aviso Voz / Bipe / Mudo e voz Feminina / Masculina.
 3. SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m
 4. Sincronização com Firebase e com o celular (Wi-Fi / Bluetooth)
 
+## Atualização automática (pelo ar)
+
+- A **primeira gravação** é pelo USB-C (conector 4) com um computador (ESP Tool no Chrome/Edge, `guardbox-completo.bin` no endereço `0x0`).
+- Depois, a placa liga ao **hotspot do celular**, consulta a versão mais recente em **Releases** do GitHub e, se houver versão nova, pergunta na tela antes de instalar (`guardbox.bin`).
+- Cada envio para `main` com versão nova em `main/main.c` (`GUARDBOX_VERSION`) gera uma Release automaticamente.
+- A ESP32 da ponte do tacógrafo terá o mesmo sistema.
+
 ## Compilar
 
 O GitHub compila sozinho a cada envio (aba **Actions** → artefato `guardbox-firmware`).
