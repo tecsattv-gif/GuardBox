@@ -50,6 +50,13 @@ Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido 
 - Nos **últimos 20 segundos**: bipe intermitente (1 por segundo) até voltar ao limite.
 - No fim: bipe longo e "Tempo excedido"; fica registado como infração.
 
+## Paleta de cores (Ajustes)
+
+- **Tema:** Escuro, Claro ou Automático (claro de dia, escuro das 19h às 7h).
+- **Cor de destaque:** Verde (padrão, a do SpeedGuard), Azul, Ciano, Laranja, Roxo ou Cinza — muda botões, velocímetro, barras e tela de início.
+- Vermelho e amarelo ficam reservados aos alertas (excesso de velocidade, radar), em qualquer paleta.
+- A escolha fica guardada e volta ao ligar a placa.
+
 ## Vozes
 
 A placa não tem sintetizador de voz: as frases são **gravadas antes** (voz feminina e masculina, em PT, EN, ES e FR) e guardadas como arquivos no cartão SD. A placa só toca o arquivo certo pelo alto-falante.
