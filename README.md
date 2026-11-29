@@ -63,7 +63,17 @@ Frases previstas:
 
 Nos Ajustes: tipo de aviso Voz / Bipe / Mudo e voz Feminina / Masculina.
 
+## Tela de início (splash)
+
+Ao ligar a placa (ignição), durante **3 segundos**:
+- logotipo (escudo com velocímetro), nome **GuardBox** e "SpeedGuard · TacoGuard";
+- barra de progresso e ponteiro do velocímetro a subir;
+- créditos: **Criado por Luiz Alberto Cardoso** — tecsattv@gmail.com — e a versão atual;
+- **som de inicialização** (`sounds/startup.wav`, 1,6 s, quatro notas a subir) pelo alto-falante.
+
 ## Som
+
+`sounds/startup.wav` é o som de inicialização da tela de início.
 
 `sounds/bip.wav` é o mesmo bipe do TacoGuard e do SpeedGuard (0,4 s, 44,1 kHz mono). Vai ser usado em todos os avisos da placa, pelo alto-falante do conector 2.
 
