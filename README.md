@@ -91,7 +91,9 @@ Ao ligar a placa (ignição), durante **3 segundos**:
 ## Reportar radares e avisos pela placa
 
 - Botão **"Reportar"** na tela Radar: grava a posição GPS atual, a via e o sentido.
-- Tipos: **Radar móvel** (com o limite já pronto para tocar: 50 a 130 km/h), **Polícia, Acidente, Fila, Obra, Perigo**.
+- Radares: **Radar fixo, Radar móvel, Velocidade média, Semáforo** — com o limite já pronto para tocar (50 a 130 km/h).
+- Avisos: **Polícia, Acidente, Fila, Obra, Perigo**.
+- Radar fixo, velocidade média e semáforo reportados ficam permanentes depois de confirmados.
 - Avisos (polícia, acidente, fila, obra, perigo) somem sozinhos em **6 h**.
 - Radar móvel: após **48 h**, quem passa no local recebe a pergunta "Ainda está lá?" — *Sim* mantém por mais 48 h, *Não* remove para todos; sem resposta continua ativo.
 - Partilhado com todos pelo Firebase do SpeedGuard no próximo Wi-Fi.
