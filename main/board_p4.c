@@ -59,8 +59,8 @@
 static const char *TAG = "board_p4";
 
 #define BOARD_P4_LCD_MIPI_DSI_LANE_NUM   2
-#define BOARD_P4_LCD_MIPI_DSI_LANE_MBPS  500
-#define BOARD_P4_LCD_DPI_CLK_MHZ         34
+#define BOARD_P4_LCD_MIPI_DSI_LANE_MBPS  750   // igual ao firmware de fábrica da Guition (placa v3.x)
+#define BOARD_P4_LCD_DPI_CLK_MHZ         28    // igual ao firmware de fábrica da Guition (placa v3.x)
 
 // ---- module state ----
 static esp_ldo_channel_handle_t  s_ldo_phy   = NULL;

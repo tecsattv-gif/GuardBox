@@ -16,7 +16,7 @@
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.2.4"
+#define GUARDBOX_VERSION "0.2.5"
 
 // diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
 // está. Se a tela travar, a última linha mostra onde.
@@ -36,10 +36,10 @@ void app_main(void)
     board_p4_backlight(true);
     xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 10, NULL);
 
-    // espera 20 s antes de ligar a tela, para dar tempo de abrir o terminal
+    // espera 3 s antes de ligar a tela, para dar tempo de abrir o terminal
     // série no PC depois de a porta USB reaparecer
     board_p4_boot_step = "espera inicial";
-    for (int i = 20; i > 0; i--) {
+    for (int i = 3; i > 0; i--) {
         ESP_LOGI(TAG, "GuardBox v%s a arrancar... %d", GUARDBOX_VERSION, i);
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
