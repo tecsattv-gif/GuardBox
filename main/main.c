@@ -16,18 +16,36 @@
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.2.2"
+#define GUARDBOX_VERSION "0.2.3"
+
+// diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
+// está. Se a tela travar, a última linha mostra onde.
+static void heartbeat_task(void *arg)
+{
+    while (true) {
+        ESP_LOGI(TAG, "vivo %llds | passo: %s",
+                 (long long)(esp_timer_get_time() / 1000000), board_p4_boot_step);
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
+}
 
 void app_main(void)
 {
-    // diagnóstico: espera 8 s antes de ligar a tela, para dar tempo de abrir
-    // o terminal série no PC depois de a porta USB reaparecer
-    for (int i = 8; i > 0; i--) {
+    // diagnóstico: luz de fundo acesa logo no arranque (se acender, a placa
+    // está a correr o GuardBox e a alimentação da tela está boa)
+    board_p4_backlight(true);
+    xTaskCreate(heartbeat_task, "heartbeat", 3072, NULL, 10, NULL);
+
+    // espera 20 s antes de ligar a tela, para dar tempo de abrir o terminal
+    // série no PC depois de a porta USB reaparecer
+    board_p4_boot_step = "espera inicial";
+    for (int i = 20; i > 0; i--) {
         ESP_LOGI(TAG, "GuardBox v%s a arrancar... %d", GUARDBOX_VERSION, i);
         vTaskDelay(pdMS_TO_TICKS(1000));
     }
     ESP_LOGI(TAG, "GuardBox v%s - Luiz Alberto Cardoso", GUARDBOX_VERSION);
 
+    board_p4_boot_step = "nvs";
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
@@ -38,19 +56,23 @@ void app_main(void)
     if (board_p4_display_init() != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao ligar a tela");
     }
+    board_p4_boot_step = "lvgl";
     if (!lvgl_glue_start(true)) {
         ESP_LOGE(TAG, "Falha ao iniciar o LVGL");
     }
 
     // GPS
+    board_p4_boot_step = "gps";
     gps_start();
 
     // telas
     if (lvgl_glue_lock(0)) {
+        board_p4_boot_step = "telas";
         ui_start(GUARDBOX_VERSION);
         lvgl_glue_unlock();
     }
 
+    board_p4_boot_step = "a funcionar";
     // registo no monitor USB (útil para testes)
     while (true) {
         gps_data_t g;

@@ -49,6 +49,9 @@ extern "C" {
  * RS-485, buttons) lives in board_p4_pins.h. */
 #include "board_p4_pins.h"
 
+/* passo atual do arranque (diagnóstico: o GuardBox mostra-o no terminal USB) */
+extern volatile const char *board_p4_boot_step;
+
 /* ===========================================================================
  * Display
  * ===========================================================================*/

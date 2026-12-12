@@ -65,6 +65,8 @@ static const char *TAG = "board_p4";
 // ---- module state ----
 static esp_ldo_channel_handle_t  s_ldo_phy   = NULL;
 static esp_ldo_channel_handle_t  s_ldo_sd    = NULL;   // TF_VCC (SD power), on-chip LDO VO4
+volatile const char *board_p4_boot_step = "inicio";
+
 static esp_lcd_dsi_bus_handle_t  s_dsi_bus    = NULL;
 static esp_lcd_panel_io_handle_t s_dbi_io     = NULL;
 static esp_lcd_panel_handle_t    s_panel      = NULL;
@@ -159,6 +161,7 @@ esp_err_t board_p4_display_init(void)
 {
     ESP_LOGI(TAG, "=== display init: ST7701S 480x800 MIPI-DSI (manual recipe) ===");
 
+    board_p4_boot_step = "tela 1: LDO do DSI";
     // --- 1. DSI PHY power via internal LDO (chan 3, 2500mV — verified) ---
     ESP_LOGI(TAG, "acquire DSI-PHY LDO chan=%d %dmV", BOARD_P4_DSI_LDO_CHAN, BOARD_P4_DSI_LDO_MV);
     esp_ldo_channel_config_t ldo_cfg = {
@@ -167,6 +170,7 @@ esp_err_t board_p4_display_init(void)
     };
     ESP_RETURN_ON_ERROR(esp_ldo_acquire_channel(&ldo_cfg, &s_ldo_phy), TAG, "LDO acquire failed");
 
+    board_p4_boot_step = "tela 1b: LDO do cartao";
     // --- 1b. TF-card (SD) power: TF_VCC = on-chip LDO VO4 @ 3.3V. Per the board
     //     schematic the TF slot is fed from ESP_LDO_VO4 through an always-on P-FET
     //     (gate pulled low by R13; the GPIO45 enable is unpopulated, R10=NC), so the
@@ -182,6 +186,7 @@ esp_err_t board_p4_display_init(void)
                  e == ESP_OK ? "ok" : esp_err_to_name(e));
     }
 
+    board_p4_boot_step = "tela 2: barramento DSI";
     // --- 2. DSI bus: 2 lanes @ 500 Mbps ---
     esp_lcd_dsi_bus_config_t bus_cfg = {
         .bus_id             = 0,
@@ -191,6 +196,7 @@ esp_err_t board_p4_display_init(void)
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_dsi_bus(&bus_cfg, &s_dsi_bus), TAG, "new_dsi_bus failed");
 
+    board_p4_boot_step = "tela 3: canal de comandos DBI";
     // --- 3. DBI control IO (in-band command channel over DSI) ---
     esp_lcd_dbi_io_config_t dbi_cfg = {
         .virtual_channel = 0,
@@ -200,6 +206,7 @@ esp_err_t board_p4_display_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_dbi(s_dsi_bus, &dbi_cfg, &s_dbi_io), TAG,
                         "new_panel_io_dbi failed");
 
+    board_p4_boot_step = "tela 4: painel DPI";
     // --- 4. DPI video config: 480x800, 34MHz, RGB565, TWO framebuffers (ping-pong) ---
     esp_lcd_dpi_panel_config_t dpi_cfg = {
         .virtual_channel    = 0,
@@ -224,14 +231,17 @@ esp_err_t board_p4_display_init(void)
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_dpi(s_dsi_bus, &dpi_cfg, &s_panel), TAG,
                         "new_panel_dpi failed");
 
+    board_p4_boot_step = "tela 5: reset do painel";
     // --- 5. Panel reset (GPIO5) AFTER dpi, BEFORE init sequence ---
     board_p4_panel_reset();
 
+    board_p4_boot_step = "tela 6: sequencia ST7701";
     // --- 6. ST7701 init sequence (manual DCS writes) + panel init ---
     ESP_RETURN_ON_ERROR(board_p4_send_init_seq(), TAG, "init sequence failed");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "panel_init failed");
     ESP_LOGI(TAG, "  panel up");
 
+    board_p4_boot_step = "tela 7: framebuffers";
     // --- 7. Grab BOTH streaming framebuffers (num_fbs=2) for ping-pong ---
     void *fb0 = NULL, *fb1 = NULL;
     ESP_RETURN_ON_ERROR(esp_lcd_dpi_panel_get_frame_buffer(s_panel, 2, &fb0, &fb1), TAG,
@@ -252,6 +262,7 @@ esp_err_t board_p4_display_init(void)
     ESP_LOGI(TAG, "  framebuffers fb0=%p fb1=%p (%dx%d RGB565, double-buffered)",
              s_fb[0], s_fb[1], BOARD_P4_LCD_H_RES, BOARD_P4_LCD_V_RES);
 
+    board_p4_boot_step = "tela 7b: rotacao PPA";
     // --- 7b. PPA SRM client for hardware rotation (logical 800x480 -> native FB) ---
     {
         ppa_client_config_t ppa_cfg = {
@@ -270,9 +281,11 @@ esp_err_t board_p4_display_init(void)
         }
     }
 
+    board_p4_boot_step = "tela 8: luz de fundo";
     // --- 8. Backlight on ---
     board_p4_backlight(true);
 
+    board_p4_boot_step = "tela pronta";
     ESP_LOGI(TAG, "=== display init done ===");
     return ESP_OK;
 }
