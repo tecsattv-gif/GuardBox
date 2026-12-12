@@ -101,6 +101,7 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.2.1** – compilado para o chip ESP32-P4 **revisão v3.x** (a placa recebida é v3.2; a 0.2.0 só arrancava em chips v0.x/v1.x); ESP-IDF 5.5.2.
   - Código da tela baseado em [ultramcu/guition-jc4880p4-bsp](https://github.com/ultramcu/guition-jc4880p4-bsp) (licença MIT, ver `main/LICENSE-board_p4.txt`).
 
 ## Próximas etapas

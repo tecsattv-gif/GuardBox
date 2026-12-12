@@ -16,7 +16,7 @@
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.2.0"
+#define GUARDBOX_VERSION "0.2.1"
 
 void app_main(void)
 {
