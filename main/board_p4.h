@@ -77,7 +77,7 @@ uint16_t *board_p4_get_framebuffer(void);
 /**
  * @brief Pointer to the CURRENTLY-SCANNED (front) native framebuffer — the real
  *        post-PPA-rotation pixels the DPI is displaying (native 480x800 RGB565,
- *        2 B/px), NOT the off-screen back buffer. Sets *w/*h to the NATIVE panel
+ *        2 B/px), NOT the off-screen back buffer. Sets w and h to the NATIVE panel
  *        dims (480x800). Cache-invalidates (M2C) the frame before returning so
  *        the CPU sees the PPA's DMA output, not stale cache. NULL before init.
  *        Intended for dev tooling (serial framebuffer dump); the image is the

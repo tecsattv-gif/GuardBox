@@ -6,4 +6,5 @@ idf_component_register(
              esp_lcd esp_timer esp_mm esp_hw_support nvs_flash
 )
 # avisos de fontes geradas e do código da placa não devem parar a compilação
-target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-variable -Wno-unused-function)
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-variable -Wno-unused-function -Wno-comment
+    -Wno-error=deprecated-declarations -Wno-cast-function-type)

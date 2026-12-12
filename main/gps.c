@@ -20,6 +20,7 @@ static const char *TAG = "gps";
 #define GPS_RX         CONFIG_GUARDBOX_GPS_RX_PIN
 #define GPS_BAUD_INIT  9600     // padrao de fabrica do M10 (nao guarda configuracoes)
 #define GPS_BAUD_FAST  115200
+#undef LINE_MAX
 #define LINE_MAX       128
 
 static gps_data_t s_data;
