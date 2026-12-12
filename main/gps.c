@@ -244,9 +244,19 @@ static uint32_t gps_ler_durante(int ms, char *line, int *pos)
 
 // Procura a velocidade a que o GPS está a falar (o módulo pode vir de fábrica
 // a 9600 ou 38400, ou já estar a 115200 se só a placa reiniciou).
+static bool s_pinos_trocados = false;
+
 static bool gps_detetar_baud(char *line, int *pos)
 {
     static const int bauds[] = {9600, 115200, 38400, 57600, 230400, 4800};
+    // tenta primeiro com os pinos normais e depois com TX/RX trocados (se os
+    // fios T e R do GPS tiverem sido soldados ao contrário, funciona na mesma)
+    for (int troca = 0; troca < 2; troca++) {
+    s_pinos_trocados = troca;
+    uart_set_pin(GPS_UART, troca ? GPS_RX : GPS_TX, troca ? GPS_TX : GPS_RX,
+                 UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    ESP_LOGI(TAG, "GPS: pinos %s (TX=GPIO%d, RX=GPIO%d)", troca ? "TROCADOS" : "normais",
+             troca ? GPS_RX : GPS_TX, troca ? GPS_TX : GPS_RX);
     for (int i = 0; i < (int)(sizeof bauds / sizeof bauds[0]); i++) {
         uart_set_baudrate(GPS_UART, bauds[i]);
         uart_flush_input(GPS_UART);
@@ -257,8 +267,10 @@ static bool gps_detetar_baud(char *line, int *pos)
                  bauds[i], (unsigned)(s_bytes - b0), (unsigned)ok);
         if (ok > 0) {
             s_baud_atual = bauds[i];
+            if (troca) ESP_LOGW(TAG, "GPS so funciona com TX/RX trocados - os fios T e R estao ao contrario (funciona na mesma)");
             return true;
         }
+    }
     }
     return false;
 }
