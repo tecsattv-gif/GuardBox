@@ -198,9 +198,14 @@ static void parse_gga(char **f, int n)
     xSemaphoreGive(s_lock);
 }
 
+static volatile uint32_t s_bytes = 0;       // bytes recebidos do GPS
+static volatile uint32_t s_frases_ok = 0;   // frases NMEA com checksum certo
+static int s_baud_atual = GPS_BAUD_INIT;
+
 static void handle_line(char *line)
 {
     if (!nmea_checksum_ok(line)) return;
+    s_frases_ok++;
     char *f[24];
     int n = nmea_split(line, f, 24);
     if (strlen(f[0]) < 6) return;
@@ -209,30 +214,86 @@ static void handle_line(char *line)
     else if (strcmp(type, "GGA") == 0) parse_gga(f, n);
 }
 
-static void gps_task(void *arg)
+// Lê o que chegar durante 'ms' e devolve quantas frases NMEA válidas vieram.
+static uint32_t gps_ler_durante(int ms, char *line, int *pos)
 {
-    gps_configure();
-
     uint8_t buf[256];
-    char line[LINE_MAX];
-    int pos = 0;
-    while (true) {
-        int len = uart_read_bytes(GPS_UART, buf, sizeof(buf), pdMS_TO_TICKS(100));
+    uint32_t antes = s_frases_ok;
+    int64_t fim = esp_timer_get_time() + (int64_t)ms * 1000;
+    while (esp_timer_get_time() < fim) {
+        int len = uart_read_bytes(GPS_UART, buf, sizeof(buf), pdMS_TO_TICKS(50));
+        if (len > 0) s_bytes += len;
         for (int i = 0; i < len; i++) {
             char c = (char)buf[i];
-            if (c == '$') pos = 0;
+            if (c == '$') *pos = 0;
             if (c == '\r' || c == '\n') {
-                if (pos > 0) {
-                    line[pos] = '\0';
+                if (*pos > 0) {
+                    line[*pos] = '\0';
                     handle_line(line);
-                    pos = 0;
+                    *pos = 0;
                 }
-            } else if (pos < LINE_MAX - 1) {
-                line[pos++] = c;
+            } else if (*pos < LINE_MAX - 1) {
+                line[(*pos)++] = c;
             } else {
-                pos = 0;  // linha longa demais: descarta
+                *pos = 0;  // linha longa demais: descarta
             }
         }
+    }
+    return s_frases_ok - antes;
+}
+
+// Procura a velocidade a que o GPS está a falar (o módulo pode vir de fábrica
+// a 9600 ou 38400, ou já estar a 115200 se só a placa reiniciou).
+static bool gps_detetar_baud(char *line, int *pos)
+{
+    static const int bauds[] = {9600, 115200, 38400, 57600, 230400, 4800};
+    for (int i = 0; i < (int)(sizeof bauds / sizeof bauds[0]); i++) {
+        uart_set_baudrate(GPS_UART, bauds[i]);
+        uart_flush_input(GPS_UART);
+        *pos = 0;
+        uint32_t b0 = s_bytes;
+        uint32_t ok = gps_ler_durante(1500, line, pos);
+        ESP_LOGI(TAG, "GPS a %d baud: %u bytes, %u frases validas",
+                 bauds[i], (unsigned)(s_bytes - b0), (unsigned)ok);
+        if (ok > 0) {
+            s_baud_atual = bauds[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+static void gps_task(void *arg)
+{
+    char line[LINE_MAX];
+    int pos = 0;
+
+    // 1) descobrir a velocidade; se nada responder, repetir de 10 em 10 s
+    while (!gps_detetar_baud(line, &pos)) {
+        ESP_LOGW(TAG, "GPS nao responde em nenhuma velocidade (%u bytes no total). "
+                 "0 bytes = sem energia ou TX/RX trocados; bytes sem frases = fio solto/ruido",
+                 (unsigned)s_bytes);
+        gps_ler_durante(10000, line, &pos);
+    }
+    ESP_LOGI(TAG, "GPS encontrado a %d baud", s_baud_atual);
+
+    // 2) configurar (manda primeiro na velocidade atual; o comando muda para 115200)
+    if (s_baud_atual != GPS_BAUD_INIT) uart_set_baudrate(GPS_UART, s_baud_atual);
+    gps_configure();
+    s_baud_atual = GPS_BAUD_FAST;
+
+    // 3) confirmar que continua a falar a 115200; se não, voltar a procurar
+    if (gps_ler_durante(2000, line, &pos) == 0) {
+        ESP_LOGW(TAG, "GPS nao aceitou 115200 - a procurar de novo");
+        while (!gps_detetar_baud(line, &pos)) gps_ler_durante(10000, line, &pos);
+        ESP_LOGI(TAG, "GPS fica a %d baud", s_baud_atual);
+    }
+
+    // 4) leitura normal, com resumo a cada 10 s
+    while (true) {
+        uint32_t ok = gps_ler_durante(10000, line, &pos);
+        ESP_LOGI(TAG, "GPS: %u frases em 10 s, %d baud, %u bytes no total",
+                 (unsigned)ok, s_baud_atual, (unsigned)s_bytes);
     }
 }
 

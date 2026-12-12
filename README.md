@@ -17,7 +17,7 @@ Autor: Luiz Alberto Cardoso — tecsattv@gmail.com
 
 ## Ligação do GPS (conector INPUT – MX1.25 4 pinos)
 
-Confirmado pelo esquema da Guition: o conector de 4 pinos marcado **INPUT** (CN2) é a porta série da placa.
+Confirmado pelo esquema da Guition: o conector de 4 pinos marcado **INPUT** (CN2) é a porta série da placa. Na placa v3.2 é a ficha branca de baixo, à esquerda das duas entradas USB-C, com a serigrafia **"5V TXD RXD GND"** (da esquerda para a direita). O módulo GOOUUU MAX-M10S tem os furos **V G T R P** e regulador de 3,3 V nas costas, por isso aceita os 5 V; o **P** (impulso de 1 s) não se liga.
 
 | Pino do conector INPUT | Sinal | Liga ao GPS |
 |---|---|---|
@@ -101,6 +101,7 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.2.9** – GPS: procura sozinho a velocidade do módulo (9600, 115200, 38400, 57600, 230400, 4800) antes de o configurar para 115200, e escreve no terminal USB quantos bytes e frases válidas chegam (0 bytes = sem energia ou TX/RX trocados). Cartão do GPS sem texto sobreposto ("Sem dados – ver o cabo INPUT").
 - **v0.2.8** – **ecrã a funcionar na placa v3.2** (desde a 0.2.7). Cores corrigidas: envia MADCTL (0x00) e COLMOD (0x55, RGB565) ao painel ST7701S antes da sequência do fabricante, como o firmware de fábrica; sem isso os tons escuros apareciam claros/azulados.
 - **v0.2.7** – corrige o `abort()` ao ligar o ecrã: o barramento DSI passa a usar a fonte de relógio escolhida pelo driver (`phy_clk_src = 0`); o valor antigo `MIPI_DSI_PHY_CLK_SRC_DEFAULT` não é válido no chip P4 v3.x.
 - **v0.2.6** – compilado com **ESP-IDF 5.5.4** (a mesma versão do firmware de fábrica). Com a 5.5.2 o programa parava ao ligar o ecrã: `abort()` dentro de `esp_lcd_new_dsi_bus` (`_mipi_dsi_ll_set_phy_pllref_clock_source`, `mipi_dsi_ll.h:218`), porque essa versão não suporta a fonte de relógio do DSI no chip P4 v3.x.

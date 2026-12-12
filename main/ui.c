@@ -106,7 +106,7 @@ static void atualizar_painel(lv_timer_t *t)
 
     // estado do GPS
     if (sem_dados) {
-        lv_label_set_text(s_estado, "Sem sinal do GPS\nVerifique o cabo no conector INPUT");
+        lv_label_set_text(s_estado, "Sem dados – ver o cabo INPUT");
         lv_obj_set_style_text_color(s_estado, COR_VERMELHO, 0);
     } else if (!g.valid) {
         lv_label_set_text(s_estado, "Procurando satélites…");
