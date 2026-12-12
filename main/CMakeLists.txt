@@ -1,5 +1,9 @@
+file(GLOB FONT_SRCS "fonts/*.c")
 idf_component_register(
-    SRCS "main.c" "gps.c"
+    SRCS "main.c" "gps.c" "ui.c" "board_p4.c" "lvgl_glue.c" ${FONT_SRCS}
     INCLUDE_DIRS "."
-    REQUIRES esp_driver_uart esp_timer
+    REQUIRES esp_driver_uart esp_driver_gpio esp_driver_i2c esp_driver_ledc esp_driver_ppa
+             esp_lcd esp_timer esp_mm esp_hw_support nvs_flash
 )
+# avisos de fontes geradas e do código da placa não devem parar a compilação
+target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-variable -Wno-unused-function)

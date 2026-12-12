@@ -6,16 +6,17 @@ menu "GuardBox"
         default 1
 
     config GUARDBOX_GPS_TX_PIN
-        int "Pino TX da placa (vai ao RX do GPS) - conector 9"
-        default 32
+        int "Pino TX da placa (vai ao RX do GPS) - conector INPUT"
+        default 37
         help
-            A confirmar pelo esquema da Guition JC4880P443 (conector 9, MX1.25 4P UART).
+            Conector INPUT (CN2, MX1.25 4 pinos): 1 VIN 5V, 2 TX0 (GPIO37), 3 RX0 (GPIO38), 4 GND.
+            Confirmado pelo esquema da Guition JC4880P443.
 
     config GUARDBOX_GPS_RX_PIN
-        int "Pino RX da placa (vem do TX do GPS) - conector 9"
-        default 33
+        int "Pino RX da placa (vem do TX do GPS) - conector INPUT"
+        default 38
         help
-            A confirmar pelo esquema da Guition JC4880P443 (conector 9, MX1.25 4P UART).
+            Conector INPUT (CN2, MX1.25 4 pinos): 3 RX0 = GPIO38.
 
     config GUARDBOX_GPS_RATE_HZ
         int "Frequencia do GPS (Hz)"

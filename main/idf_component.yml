@@ -1,0 +1,5 @@
+## Componentes baixados automaticamente na compilação
+dependencies:
+  idf: ">=5.5.0"
+  lvgl/lvgl: "~8.3.11"
+  espressif/esp_lcd_touch_gt911: "~1.1.3"

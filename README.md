@@ -15,16 +15,18 @@ Autor: Luiz Alberto Cardoso — tecsattv@gmail.com
 | Ponte para o tacógrafo | **ESP32-WROOM-32D** DevKitC (ESP32 original, com Bluetooth clássico) |
 | Fios da ponte | Jumpers fêmea-fêmea 20 cm |
 
-## Ligação do GPS (conector 9 – MX1.25 4P UART)
+## Ligação do GPS (conector INPUT – MX1.25 4 pinos)
 
-| GPS | Placa |
-|---|---|
-| VCC | 3,3 V (ou 5 V) do conector 9 |
-| GND | GND |
-| TX | RX da placa |
-| RX | TX da placa |
+Confirmado pelo esquema da Guition: o conector de 4 pinos marcado **INPUT** (CN2) é a porta série da placa.
 
-⚠️ Os pinos do conector 9 ainda têm de ser confirmados pelo esquema da Guition. Não use o conector 7 (UART0, gravação/depuração).
+| Pino do conector INPUT | Sinal | Liga ao GPS |
+|---|---|---|
+| 1 | VIN (5 V) | VCC |
+| 2 | TX0 (GPIO37) | RX |
+| 3 | RX0 (GPIO38) | TX |
+| 4 | GND | GND |
+
+TX da placa vai ao RX do GPS e vice-versa. A consola de testes fica no USB, por isso esta porta fica livre para o GPS.
 
 A antena vai colada no para-brisa, virada para cima, longe do canto da antena Wi-Fi da placa.
 
@@ -76,24 +78,34 @@ Todas as vozes são em **português do Brasil**. Para gerá-las com as vozes do 
 ## Tela de início (splash)
 
 Ao ligar a placa (ignição), durante **4 segundos**:
-- logotipo (escudo com velocímetro), nome **GuardBox** e "SpeedGuard · TacoGuard";
-- barra de progresso e ponteiro do velocímetro a subir;
-- créditos: **Criado por Luiz Alberto Cardoso** — tecsattv@gmail.com — e a versão atual;
-- **som de inicialização** (`sounds/startup.wav`, 4 s): ronco do motor de um Scania 113, tirado do vídeo enviado pelo Luiz, pelo alto-falante.
+- logotipo (escudo com velocímetro, o ponteiro sobe e o arco enche);
+- nome **GuardBox** e "SpeedGuard • TacoGuard";
+- barra de progresso;
+- créditos: **Criado por Luiz Alberto Cardoso** — tecsattv@gmail.com — e a versão atual.
+
+Sem som de motor e sem imagem do Scania (retirados a pedido do Luiz).
 
 ## Som
 
-`sounds/startup.wav` é o som de inicialização da tela de início (motor do Scania 113, 4 s, trecho do vídeo do Luiz com entrada e saída suaves).
-
 `sounds/bip.wav` é o mesmo bipe do TacoGuard e do SpeedGuard (0,4 s, 44,1 kHz mono). Vai ser usado em todos os avisos da placa, pelo alto-falante do conector 2.
+
+## Painel (versão 0.2.0)
+
+Tela deitada (800×480):
+- **Velocidade grande** no meio de um arco de velocímetro (0 a 130 km/h): verde normal, amarela a 3 km/h do limite, vermelha acima.
+- Hora local (Portugal, com horário de verão automático) e número de satélites no topo.
+- Cartões à direita: limite do caminhão (90 km/h), estado do GPS (OK / procurando satélites / sem sinal — verificar o cabo), precisão (HDOP) e posição.
+- **Velocidade excedida**: faixa vermelha com contagem de 1 minuto acima de 90; pisca nos últimos 20 s; no fim "tempo excedido". (Os bipes entram quando o som estiver ligado.)
 
 ## Estado
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
+- **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+  - Código da tela baseado em [ultramcu/guition-jc4880p4-bsp](https://github.com/ultramcu/guition-jc4880p4-bsp) (licença MIT, ver `main/LICENSE-board_p4.txt`).
 
 ## Próximas etapas
 
-1. Tela (LVGL) com a velocidade grande e os satélites
+1. ~~Tela (LVGL) com a velocidade grande e os satélites~~ (feito na 0.2.0)
 2. TacoGuard: martelo ao parar, 4h30, 9/10 h, amplitude 13/15 h, aviso de 90 km/h com bipe
 3. SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m
 4. Sincronização com Firebase e com o celular (Wi-Fi / Bluetooth)
@@ -117,7 +129,8 @@ Ao ligar a placa (ignição), durante **4 segundos**:
 
 ## Atualização automática (pelo ar)
 
-- A **primeira gravação** é pelo USB-C (conector 4) com um computador (ESP Tool no Chrome/Edge, `guardbox-completo.bin` no endereço `0x0`).
+- A **primeira gravação** é pelo cabo USB-C, **sem computador**: app **ESPFlash** no celular Android (Play Store), cabo USB-C ↔ USB-C, arquivo `guardbox-completo.bin` no endereço `0x0`. Também dá com um computador (ESP Web Tool no Chrome/Edge).
+- Se o app não encontrar a placa num conector USB-C, experimentar o outro (a placa tem dois: Full Speed e High Speed).
 - Depois, a placa liga ao **hotspot do celular**, consulta a versão mais recente em **Releases** do GitHub e, se houver versão nova, pergunta na tela antes de instalar (`guardbox.bin`).
 - Cada envio para `main` com versão nova em `main/main.c` (`GUARDBOX_VERSION`) gera uma Release automaticamente.
 - A ESP32 da ponte do tacógrafo terá o mesmo sistema.
@@ -127,4 +140,4 @@ Ao ligar a placa (ignição), durante **4 segundos**:
 O GitHub compila sozinho a cada envio (aba **Actions** → artefato `guardbox-firmware`).
 `guardbox-completo.bin` grava-se de uma vez no endereço `0x0` (ex.: ESP Web Flasher no Chrome, pelo USB-C).
 
-Localmente: ESP-IDF v5.4 → `idf.py set-target esp32p4 && idf.py build flash monitor`.
+Localmente: ESP-IDF v5.5 → `idf.py set-target esp32p4 && idf.py build flash monitor`.
