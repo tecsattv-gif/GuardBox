@@ -8,6 +8,8 @@
 #include "lvgl.h"
 #include "esp_timer.h"
 #include "gps.h"
+#include "config.h"
+#include "board_p4.h"
 
 LV_FONT_DECLARE(gb_font_18);
 LV_FONT_DECLARE(gb_font_24);
@@ -23,7 +25,6 @@ LV_FONT_DECLARE(gb_font_speed);
 #define COR_AMARELO   lv_color_hex(0xF5C542)
 #define COR_VERMELHO  lv_color_hex(0xE5484D)
 
-#define LIMITE_KMH     90     // limitador do caminhão (vai para os Ajustes)
 #define CONTAGEM_S     60     // contagem de velocidade excedida (1 minuto)
 #define VEL_MAX_ARCO  130
 
@@ -66,9 +67,10 @@ static lv_obj_t *tela_nova(void)
 static lv_obj_t *s_painel;
 static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt;
 static lv_obj_t *s_estado, *s_hdop, *s_pos, *s_aviso, *s_aviso_txt;
+static lv_obj_t *s_lim_valor;
 static int64_t   s_acima_desde = 0;   // quando passou do limite (us), 0 = não está acima
 
-// hora local de Portugal/Reino Unido (UTC + horário de verão europeu)
+// hora local: UTC + fuso escolhido nas configurações + horário de verão europeu
 static int dia_semana(int y, int m, int d)   // 0 = domingo
 {
     static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
@@ -118,7 +120,7 @@ static void atualizar_painel(lv_timer_t *t)
 
     // hora
     if (!sem_dados && g.year > 2000) {
-        int h = (g.hour + (verao_europeu(&g) ? 1 : 0)) % 24;
+        int h = (g.hour + g_cfg.fuso + (verao_europeu(&g) ? 1 : 0)) % 24;
         snprintf(buf, sizeof buf, "%02d:%02u", h, g.min);
         lv_label_set_text(s_hora, buf);
     }
@@ -146,14 +148,14 @@ static void atualizar_painel(lv_timer_t *t)
     lv_arc_set_value(s_arco, v > VEL_MAX_ARCO ? VEL_MAX_ARCO : v);
 
     // aviso de velocidade excedida: contagem de 1 minuto acima de 90
-    if (v > LIMITE_KMH) {
+    if (v > g_cfg.limite_kmh) {
         if (s_acima_desde == 0) s_acima_desde = agora;
         int passados = (int)((agora - s_acima_desde) / 1000000);
         int resta = CONTAGEM_S - passados;
         cor_velocidade(COR_VERMELHO);
         lv_obj_clear_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
         if (resta > 0) {
-            snprintf(buf, sizeof buf, "Acima de %d km/h  •  %d:%02d", LIMITE_KMH, resta / 60, resta % 60);
+            snprintf(buf, sizeof buf, "Acima de %d km/h  •  %d:%02d", g_cfg.limite_kmh, resta / 60, resta % 60);
             // últimos 20 segundos: o aviso pisca
             bool pisca = resta <= 20 && ((agora / 500000) % 2);
             lv_obj_set_style_bg_opa(s_aviso, pisca ? LV_OPA_40 : LV_OPA_COVER, 0);
@@ -165,7 +167,7 @@ static void atualizar_painel(lv_timer_t *t)
     } else {
         s_acima_desde = 0;
         lv_obj_add_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
-        cor_velocidade(v >= LIMITE_KMH - 3 ? COR_AMARELO : COR_DESTAQUE);
+        cor_velocidade(v >= g_cfg.limite_kmh - 3 ? COR_AMARELO : COR_DESTAQUE);
     }
 }
 
@@ -177,6 +179,170 @@ static lv_obj_t *info(lv_obj_t *pai, int y, const char *titulo, lv_obj_t **valor
     *valor = rotulo(c, f, COR_TEXTO, "–");
     lv_obj_align(*valor, LV_ALIGN_BOTTOM_LEFT, 0, 0);
     return c;
+}
+
+
+// ---------------------------------------------------------------- configurações
+static lv_obj_t *s_config;
+static lv_obj_t *s_cfg_lim, *s_cfg_bri;
+
+static void aplicar_brilho(void)
+{
+    board_p4_set_brightness((uint8_t)(g_cfg.brilho * 255 / 100));
+}
+
+static void atualizar_lim(void)
+{
+    char b[24];
+    snprintf(b, sizeof b, "%d km/h", g_cfg.limite_kmh);
+    lv_label_set_text(s_cfg_lim, b);
+    if (s_lim_valor) lv_label_set_text(s_lim_valor, b);
+}
+
+static void lim_menos(lv_event_t *e) { (void)e; if (g_cfg.limite_kmh > 60) g_cfg.limite_kmh--; atualizar_lim(); config_guardar(); }
+static void lim_mais(lv_event_t *e)  { (void)e; if (g_cfg.limite_kmh < 130) g_cfg.limite_kmh++; atualizar_lim(); config_guardar(); }
+
+static void bri_muda(lv_event_t *e)
+{
+    lv_obj_t *sl = lv_event_get_target(e);
+    g_cfg.brilho = lv_slider_get_value(sl);
+    char b[8];
+    snprintf(b, sizeof b, "%d%%", g_cfg.brilho);
+    lv_label_set_text(s_cfg_bri, b);
+    aplicar_brilho();
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) config_guardar();
+}
+
+static void fuso_muda(lv_event_t *e)
+{
+    lv_obj_t *bm = lv_event_get_target(e);
+    uint16_t id = lv_btnmatrix_get_selected_btn(bm);
+    if (id > 2) return;
+    g_cfg.fuso = id;
+    config_guardar();
+}
+
+static void voltar(lv_event_t *e)
+{
+    (void)e;
+    lv_scr_load_anim(s_painel, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 250, 0, false);
+}
+
+static void abrir_config(lv_event_t *e)
+{
+    (void)e;
+    lv_scr_load_anim(s_config, LV_SCR_LOAD_ANIM_MOVE_LEFT, 250, 0, false);
+}
+
+static lv_obj_t *botao(lv_obj_t *pai, const char *sym, int w, int h, lv_event_cb_t cb)
+{
+    lv_obj_t *b = lv_btn_create(pai);
+    lv_obj_remove_style_all(b);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x2A323B), 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(b, COR_DESTAQUE, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(b, 12, 0);
+    lv_obj_set_ext_click_area(b, 8);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *l = rotulo(b, &lv_font_montserrat_20, COR_TEXTO, sym);
+    lv_obj_center(l);
+    return b;
+}
+
+static void criar_config(void)
+{
+    s_config = tela_nova();
+
+    // barra de cima: voltar + título
+    lv_obj_t *v = lv_btn_create(s_config);
+    lv_obj_remove_style_all(v);
+    lv_obj_set_size(v, 150, 52);
+    lv_obj_align(v, LV_ALIGN_TOP_LEFT, 16, 10);
+    lv_obj_set_style_bg_color(v, COR_CARTAO, 0);
+    lv_obj_set_style_bg_opa(v, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(v, COR_DESTAQUE, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(v, 12, 0);
+    lv_obj_set_ext_click_area(v, 10);
+    lv_obj_add_event_cb(v, voltar, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *vs = rotulo(v, &lv_font_montserrat_20, COR_TEXTO, LV_SYMBOL_LEFT);
+    lv_obj_align(vs, LV_ALIGN_LEFT_MID, 14, 0);
+    lv_obj_t *vt = rotulo(v, &gb_font_24, COR_TEXTO, "Voltar");
+    lv_obj_align(vt, LV_ALIGN_LEFT_MID, 44, 0);
+
+    lv_obj_t *tit = rotulo(s_config, &gb_font_34, COR_TEXTO, "Configurações");
+    lv_obj_align(tit, LV_ALIGN_TOP_MID, 60, 14);
+
+    // 1) limite do camião
+    lv_obj_t *c1 = cartao(s_config, 16, 76, 768, 100);
+    lv_obj_t *t1 = rotulo(c1, &gb_font_24, COR_TEXTO, "Limite do caminhão");
+    lv_obj_align(t1, LV_ALIGN_LEFT_MID, 0, -14);
+    lv_obj_t *d1 = rotulo(c1, &gb_font_18, COR_FRACO, "Aviso e contagem acima deste valor");
+    lv_obj_align(d1, LV_ALIGN_LEFT_MID, 0, 18);
+    lv_obj_t *mais = botao(c1, LV_SYMBOL_PLUS, 72, 64, lim_mais);
+    lv_obj_align(mais, LV_ALIGN_RIGHT_MID, 0, 0);
+    s_cfg_lim = rotulo(c1, &gb_font_34, COR_DESTAQUE, "");
+    lv_obj_set_width(s_cfg_lim, 150);
+    lv_obj_set_style_text_align(s_cfg_lim, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s_cfg_lim, LV_ALIGN_RIGHT_MID, -82, 0);
+    lv_obj_t *menos = botao(c1, LV_SYMBOL_MINUS, 72, 64, lim_menos);
+    lv_obj_align(menos, LV_ALIGN_RIGHT_MID, -242, 0);
+    atualizar_lim();
+
+    // 2) brilho
+    lv_obj_t *c2 = cartao(s_config, 16, 188, 768, 100);
+    lv_obj_t *t2 = rotulo(c2, &gb_font_24, COR_TEXTO, "Brilho da tela");
+    lv_obj_align(t2, LV_ALIGN_LEFT_MID, 0, 0);
+    lv_obj_t *sl = lv_slider_create(c2);
+    lv_obj_set_size(sl, 330, 20);
+    lv_obj_align(sl, LV_ALIGN_RIGHT_MID, -100, 0);
+    lv_slider_set_range(sl, 10, 100);
+    lv_slider_set_value(sl, g_cfg.brilho, LV_ANIM_OFF);
+    lv_obj_set_ext_click_area(sl, 24);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(0x2A323B), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sl, COR_DESTAQUE, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sl, COR_TEXTO, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sl, 8, LV_PART_KNOB);
+    lv_obj_add_event_cb(sl, bri_muda, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(sl, bri_muda, LV_EVENT_RELEASED, NULL);
+    s_cfg_bri = rotulo(c2, &gb_font_24, COR_DESTAQUE, "");
+    lv_obj_align(s_cfg_bri, LV_ALIGN_RIGHT_MID, 0, 0);
+    char b[8];
+    snprintf(b, sizeof b, "%d%%", g_cfg.brilho);
+    lv_label_set_text(s_cfg_bri, b);
+
+    // 3) fuso horário
+    lv_obj_t *c3 = cartao(s_config, 16, 300, 768, 110);
+    lv_obj_t *t3 = rotulo(c3, &gb_font_24, COR_TEXTO, "Fuso horário");
+    lv_obj_align(t3, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_t *d3 = rotulo(c3, &gb_font_18, COR_FRACO, "Horário de verão automático");
+    lv_obj_align(d3, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    static const char *fusos[] = {"Portugal / UK", "Europa Central", "Europa Leste", ""};
+    lv_obj_t *bm = lv_btnmatrix_create(c3);
+    lv_btnmatrix_set_map(bm, fusos);
+    lv_btnmatrix_set_btn_ctrl_all(bm, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_btnmatrix_set_one_checked(bm, true);
+    lv_btnmatrix_set_btn_ctrl(bm, g_cfg.fuso, LV_BTNMATRIX_CTRL_CHECKED);
+    lv_obj_set_size(bm, 470, 70);
+    lv_obj_align(bm, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_set_style_bg_opa(bm, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(bm, 0, 0);
+    lv_obj_set_style_pad_all(bm, 0, 0);
+    lv_obj_set_style_pad_gap(bm, 8, 0);
+    lv_obj_set_style_text_font(bm, &gb_font_18, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(bm, COR_TEXTO, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(bm, lv_color_hex(0x2A323B), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(bm, COR_DESTAQUE, LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_text_color(bm, lv_color_hex(0x0E1114), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_radius(bm, 12, LV_PART_ITEMS);
+    lv_obj_set_style_border_width(bm, 0, LV_PART_ITEMS);
+    lv_obj_add_event_cb(bm, fuso_muda, LV_EVENT_VALUE_CHANGED, NULL);
+
+    // 4) sobre
+    char sobre[96];
+    snprintf(sobre, sizeof sobre, "GuardBox %s  •  Luiz Alberto Cardoso", s_versao);
+    lv_obj_t *so = rotulo(s_config, &gb_font_18, COR_FRACO, sobre);
+    lv_obj_align(so, LV_ALIGN_BOTTOM_MID, 0, -22);
 }
 
 static void criar_painel(void)
@@ -194,6 +360,20 @@ static void criar_painel(void)
     lv_obj_align(s_sats, LV_ALIGN_TOP_RIGHT, -60, 14);
     s_sats_txt = rotulo(s_painel, &gb_font_18, COR_FRACO, "sat");
     lv_obj_align(s_sats_txt, LV_ALIGN_TOP_RIGHT, -22, 18);
+
+    // botão do menu (configurações)
+    lv_obj_t *menu = lv_btn_create(s_painel);
+    lv_obj_remove_style_all(menu);
+    lv_obj_set_size(menu, 64, 48);
+    lv_obj_align(menu, LV_ALIGN_TOP_LEFT, 150, 4);
+    lv_obj_set_style_bg_color(menu, COR_CARTAO, 0);
+    lv_obj_set_style_bg_opa(menu, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(menu, COR_DESTAQUE, LV_STATE_PRESSED);
+    lv_obj_set_style_radius(menu, 12, 0);
+    lv_obj_set_ext_click_area(menu, 12);
+    lv_obj_add_event_cb(menu, abrir_config, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *mi = rotulo(menu, &lv_font_montserrat_20, COR_TEXTO, LV_SYMBOL_SETTINGS);
+    lv_obj_center(mi);
 
     // velocímetro (lado esquerdo)
     s_arco = lv_arc_create(s_painel);
@@ -227,9 +407,9 @@ static void criar_painel(void)
     lv_obj_t *lt = rotulo(lim, &gb_font_18, COR_FRACO, "Limite do caminhão");
     lv_obj_align(lt, LV_ALIGN_TOP_LEFT, 0, 0);
     char lbuf[24];
-    snprintf(lbuf, sizeof lbuf, "%d km/h", LIMITE_KMH);
-    lv_obj_t *lv = rotulo(lim, &gb_font_34, COR_TEXTO, lbuf);
-    lv_obj_align(lv, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    snprintf(lbuf, sizeof lbuf, "%d km/h", g_cfg.limite_kmh);
+    s_lim_valor = rotulo(lim, &gb_font_34, COR_TEXTO, lbuf);
+    lv_obj_align(s_lim_valor, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     lv_obj_t *e = cartao(col, 0, 104, 270, 92);
     lv_obj_t *et = rotulo(e, &gb_font_18, COR_FRACO, "GPS");
@@ -382,6 +562,9 @@ static void criar_abertura(void)
 void ui_start(const char *versao)
 {
     s_versao = versao;
+    config_carregar();
+    aplicar_brilho();
     criar_painel();
+    criar_config();
     criar_abertura();
 }

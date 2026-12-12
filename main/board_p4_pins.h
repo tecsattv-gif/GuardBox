@@ -45,7 +45,7 @@
 #define BOARD_P4_TOUCH_SCL    8
 #endif
 #ifndef BOARD_P4_TOUCH_RST        /* GT911 reset. -1 = none. */
-#define BOARD_P4_TOUCH_RST    3
+#define BOARD_P4_TOUCH_RST    -1   /* placa v3.x: sem reset (igual ao firmware de fábrica) */
 #endif
 #ifndef BOARD_P4_TOUCH_INT        /* GT911 INT. -1 = poll. (community docs list GPIO21) */
 #define BOARD_P4_TOUCH_INT    -1

@@ -72,6 +72,8 @@ static void disp_flush_cb(lv_disp_drv_t *drv, const lv_area_t *area, lv_color_t 
     lv_disp_flush_ready(drv);
 }
 
+static bool s_tocava = false;   /* para registar só o início de cada toque */
+
 static void touch_read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
 {
     (void)drv;
@@ -98,8 +100,11 @@ static void touch_read_cb(lv_indev_drv_t *drv, lv_indev_data_t *data)
         if (ly < 0) ly = 0; else if (ly >= LV_VER) ly = LV_VER - 1;
         data->point.x = lx;
         data->point.y = ly;
+        if (!s_tocava) ESP_LOGI(TAG, "toque: bruto %d,%d -> tela %d,%d", px, py, lx, ly);
+        s_tocava = true;
         data->state   = LV_INDEV_STATE_PRESSED;
     } else {
+        s_tocava = false;
         data->state = LV_INDEV_STATE_RELEASED;
     }
 }
