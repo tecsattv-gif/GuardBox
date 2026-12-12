@@ -16,10 +16,16 @@
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.2.1"
+#define GUARDBOX_VERSION "0.2.2"
 
 void app_main(void)
 {
+    // diagnóstico: espera 8 s antes de ligar a tela, para dar tempo de abrir
+    // o terminal série no PC depois de a porta USB reaparecer
+    for (int i = 8; i > 0; i--) {
+        ESP_LOGI(TAG, "GuardBox v%s a arrancar... %d", GUARDBOX_VERSION, i);
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
     ESP_LOGI(TAG, "GuardBox v%s - Luiz Alberto Cardoso", GUARDBOX_VERSION);
 
     esp_err_t e = nvs_flash_init();
