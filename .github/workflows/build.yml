@@ -22,6 +22,15 @@ jobs:
           command: |
             idf.py build && cd build && esptool.py --chip esp32p4 merge_bin -o guardbox-completo.bin @flash_args
 
+      - name: Compilar teste-luz (diagnóstico mínimo)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.2
+          target: esp32p4
+          path: teste-luz
+          command: |
+            idf.py build && cd build && esptool.py --chip esp32p4 merge_bin -o ../../build/teste-luz.bin @flash_args
+
       - name: Publicar arquivos
         uses: actions/upload-artifact@v4
         with:
@@ -29,6 +38,7 @@ jobs:
           path: |
             build/guardbox-completo.bin
             build/guardbox.bin
+            build/teste-luz.bin
 
       - name: Ler versão
         id: ver
@@ -43,3 +53,4 @@ jobs:
           files: |
             build/guardbox.bin
             build/guardbox-completo.bin
+            build/teste-luz.bin
