@@ -146,6 +146,16 @@ static void board_p4_panel_reset(void)
 
 static esp_err_t board_p4_send_init_seq(void)
 {
+    // Como o firmware de fábrica da Guition (esp_lcd_st7701): página 0, MADCTL
+    // (ordem RGB) e COLMOD 0x55 (16 bits RGB565) antes da sequência do fabricante.
+    // Sem o COLMOD o painel fica no formato de cor por omissão e as cores escuras
+    // aparecem claras/azuladas.
+    static const uint8_t pag0[]   = {0x77, 0x01, 0x00, 0x00, 0x00};
+    static const uint8_t madctl[] = {0x00};
+    static const uint8_t colmod[] = {0x55};
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(s_dbi_io, 0xFF, pag0, sizeof(pag0)), TAG, "pag0 failed");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(s_dbi_io, 0x36, madctl, 1), TAG, "MADCTL failed");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(s_dbi_io, 0x3A, colmod, 1), TAG, "COLMOD failed");
     for (size_t i = 0; i < BOARD_P4_PANEL_INIT_CMDS_SIZE; i++) {
         const board_p4_panel_init_cmd_t *e = &board_p4_panel_init_cmds[i];
         ESP_RETURN_ON_ERROR(esp_lcd_panel_io_tx_param(s_dbi_io, e->cmd, e->data, e->len),
