@@ -191,7 +191,9 @@ esp_err_t board_p4_display_init(void)
     esp_lcd_dsi_bus_config_t bus_cfg = {
         .bus_id             = 0,
         .num_data_lanes     = BOARD_P4_LCD_MIPI_DSI_LANE_NUM,
-        .phy_clk_src        = MIPI_DSI_PHY_CLK_SRC_DEFAULT,
+        // 0 = o driver escolhe a fonte de relógio certa para o chip. No P4 v3.x o
+        // valor antigo MIPI_DSI_PHY_CLK_SRC_DEFAULT não é aceite e provoca abort().
+        .phy_clk_src        = 0,
         .lane_bit_rate_mbps = BOARD_P4_LCD_MIPI_DSI_LANE_MBPS,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_dsi_bus(&bus_cfg, &s_dsi_bus), TAG, "new_dsi_bus failed");
