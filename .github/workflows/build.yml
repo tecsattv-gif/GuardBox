@@ -14,10 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Compilar (ESP-IDF v5.5, ESP32-P4)
+      - name: Compilar (ESP-IDF v5.5.4, ESP32-P4)
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.5.2
+          esp_idf_version: v5.5.4
           target: esp32p4
           command: |
             idf.py build && cd build && esptool.py --chip esp32p4 merge_bin -o guardbox-completo.bin @flash_args
@@ -25,7 +25,7 @@ jobs:
       - name: Compilar teste-luz (diagnóstico mínimo)
         uses: espressif/esp-idf-ci-action@v1
         with:
-          esp_idf_version: v5.5.2
+          esp_idf_version: v5.5.4
           target: esp32p4
           path: teste-luz
           command: |
