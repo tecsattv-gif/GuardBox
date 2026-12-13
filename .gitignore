@@ -1,0 +1,4 @@
+build/
+ponte/build/
+ponte/sdkconfig
+ponte/sdkconfig.old
