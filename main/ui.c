@@ -189,7 +189,7 @@ static lv_obj_t *info(lv_obj_t *pai, int y, const char *titulo, lv_obj_t **valor
 // ---------------------------------------------------------------- configurações
 static lv_obj_t *s_config, *s_wifi_tela, *s_senha_tela;
 static lv_obj_t *s_cfg_lim, *s_cfg_cont, *s_cfg_bri, *s_cfg_wifi, *s_cfg_ota;
-static lv_obj_t *s_wf_estado, *s_wf_lista, *s_senha_tit, *s_senha_ta;
+static lv_obj_t *s_wf_estado, *s_wf_diag, *s_wf_lista, *s_senha_tit, *s_senha_ta;
 static char s_rede_escolhida[33];
 
 static void aplicar_brilho(void)
@@ -370,10 +370,12 @@ static void encher_lista(void)
 static void wifi_procurar_cb(lv_event_t *e)
 {
     (void)e;
+    lv_obj_clean(s_wf_lista);
     if (wifi_procurar()) {
         s_lista_pendente = true;
-        lv_obj_clean(s_wf_lista);
         rotulo(s_wf_lista, &gb_font_24, COR_FRACO, "A procurar redes…");
+    } else {
+        rotulo(s_wf_lista, &gb_font_24, COR_FRACO, "O chip Wi-Fi ainda não está pronto");
     }
 }
 
@@ -401,10 +403,12 @@ static void criar_wifi(void)
 
     s_wf_estado = rotulo(s_wifi_tela, &gb_font_18, COR_FRACO, "");
     lv_obj_align(s_wf_estado, LV_ALIGN_TOP_LEFT, 20, 74);
+    s_wf_diag = rotulo(s_wifi_tela, &gb_font_18, COR_AMARELO, "");
+    lv_obj_align(s_wf_diag, LV_ALIGN_TOP_LEFT, 20, 98);
 
     s_wf_lista = lv_obj_create(s_wifi_tela);
     lv_obj_remove_style_all(s_wf_lista);
-    lv_obj_set_size(s_wf_lista, 768, 370);
+    lv_obj_set_size(s_wf_lista, 768, 346);
     lv_obj_align(s_wf_lista, LV_ALIGN_BOTTOM_MID, 0, -6);
     lv_obj_set_flex_flow(s_wf_lista, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(s_wf_lista, 8, 0);
@@ -590,6 +594,7 @@ static void atualizar_estados(lv_timer_t *t)
     }
     lv_label_set_text(s_cfg_wifi, b);
     lv_label_set_text(s_wf_estado, b);
+    lv_label_set_text(s_wf_diag, wifi_diag());
     if (s_lista_pendente && !wifi_a_procurar()) {
         s_lista_pendente = false;
         encher_lista();

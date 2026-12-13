@@ -28,3 +28,4 @@ void wifi_esquecer(void);
 wifi_estado_t wifi_estado(void);
 const char *wifi_ssid(void);                  // rede guardada ("" se nenhuma)
 int8_t wifi_rssi(void);
+const char *wifi_diag(void);                  // texto de diagnóstico (versão do C6, última procura)

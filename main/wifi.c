@@ -8,6 +8,8 @@
 #include "esp_timer.h"
 #include <stdlib.h>
 #include "esp_wifi.h"
+#include "esp_hosted.h"
+#include <stdio.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
@@ -22,6 +24,14 @@ static char s_pass[65] = "";
 static wifi_rede_t s_redes[WIFI_MAX_REDES];
 static int s_n_redes = 0;
 static esp_timer_handle_t s_retry = NULL;
+static char s_fw[32] = "C6: ?";
+static char s_diag[128] = "A iniciar o chip Wi-Fi…";
+
+static void diag(const char *txt)
+{
+    snprintf(s_diag, sizeof s_diag, "%s  |  %s", s_fw, txt);
+    ESP_LOGI(TAG, "%s", s_diag);
+}
 
 static void guardar_nvs(void)
 {
@@ -97,6 +107,12 @@ static void eventos(void *arg, esp_event_base_t base, int32_t id, void *data)
         }
         free(ap);
         s_n_redes = k;
+        {
+            wifi_event_sta_scan_done_t *sd = data;
+            char t[64];
+            snprintf(t, sizeof t, "procura: estado %u, %u redes vistas", (unsigned)sd->status, (unsigned)sd->number);
+            diag(t);
+        }
         s_a_procurar = false;
         ESP_LOGI(TAG, "procura terminada: %d redes", k);
         if (s_estado != WIFI_LIGADO && s_ssid[0]) aplicar_e_ligar();
@@ -119,6 +135,9 @@ static void iniciar_task(void *arg)
     e = esp_wifi_init(&cfg);
     if (e != ESP_OK) {
         ESP_LOGE(TAG, "o chip Wi-Fi (ESP32-C6) nao respondeu: %s", esp_err_to_name(e));
+        char t[64];
+        snprintf(t, sizeof t, "esp_wifi_init: %s", esp_err_to_name(e));
+        diag(t);
         s_estado = WIFI_ERRO_CHIP;
         vTaskDelete(NULL);
         return;
@@ -130,12 +149,20 @@ static void iniciar_task(void *arg)
     e = esp_wifi_start();
     if (e != ESP_OK) {
         ESP_LOGE(TAG, "esp_wifi_start falhou: %s", esp_err_to_name(e));
+        char t[64];
+        snprintf(t, sizeof t, "esp_wifi_start: %s", esp_err_to_name(e));
+        diag(t);
         s_estado = WIFI_ERRO_CHIP;
         vTaskDelete(NULL);
         return;
     }
     s_pronto = true;
-    ESP_LOGI(TAG, "Wi-Fi pronto (ESP32-C6)");
+    esp_hosted_coprocessor_fwver_t v = {0};
+    if (esp_hosted_get_coprocessor_fwversion(&v) == ESP_OK)
+        snprintf(s_fw, sizeof s_fw, "C6 v%u.%u.%u", (unsigned)v.major1, (unsigned)v.minor1, (unsigned)v.patch1);
+    else
+        snprintf(s_fw, sizeof s_fw, "C6 versao ?");
+    diag("pronto");
     if (s_ssid[0]) aplicar_e_ligar();
     vTaskDelete(NULL);
 }
@@ -155,7 +182,14 @@ bool wifi_procurar(void)
     if (s_estado == WIFI_A_LIGAR || s_estado == WIFI_FALHOU) esp_wifi_disconnect();
     esp_timer_stop(s_retry);
     wifi_scan_config_t sc = {.show_hidden = false};
-    if (esp_wifi_scan_start(&sc, false) != ESP_OK) return false;
+    esp_err_t e = esp_wifi_scan_start(&sc, false);
+    if (e != ESP_OK) {
+        char t[64];
+        snprintf(t, sizeof t, "procura falhou: %s", esp_err_to_name(e));
+        diag(t);
+        return false;
+    }
+    diag("a procurar…");
     s_a_procurar = true;
     return true;
 }
@@ -197,3 +231,5 @@ int8_t wifi_rssi(void)
     if (s_estado == WIFI_LIGADO && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) return ap.rssi;
     return 0;
 }
+
+const char *wifi_diag(void) { return s_diag; }
