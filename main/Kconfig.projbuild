@@ -23,4 +23,19 @@ menu "GuardBox"
         range 1 10
         default 10
 
+    # O esp_hosted 2.11 tem dependências USB opcionais que dependem destas opções.
+    # Com o ESP-IDF 5.5.4 elas têm de existir (mesmo desligadas) senão a compilação para.
+    # O GuardBox fala com o ESP32-C6 por SDIO, por isso ficam sempre desligadas.
+    config ESP_HOSTED_HOST_USB_CDC_ACM_MANIFEST
+        bool
+        default n
+
+    config ESP_HOSTED_HOST_USB_CHERRYUSB_MANIFEST
+        bool
+        default n
+
+    config ESP_HOSTED_HOST_USB_RNDIS_MANIFEST
+        bool
+        default n
+
 endmenu
