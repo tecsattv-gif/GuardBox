@@ -54,3 +54,15 @@ void taco_reabrir_jornada(void);
 void taco_definir_atividade(taco_ativ_t a);   // pausa / martelo / carga (com o camião parado)
 void taco_infracao_velocidade(void);
 int  taco_historico(taco_dia_t *out, int max); // mais recente primeiro
+
+// registo do que se fez na jornada: mudanças de atividade e infrações
+enum { TEV_INFR_VEL = 10, TEV_INFR_PAUSA = 11, TEV_INFR_DIA = 12 };
+typedef struct {
+    int32_t t;        // segundos desde o início da jornada
+    uint8_t tipo;     // taco_ativ_t (início dessa atividade) ou TEV_INFR_*
+    uint8_t _r[3];
+} taco_evento_t;
+
+// eventos de uma jornada: idx = -1 é a jornada aberta (fim = agora), 0.. = histórico.
+// Devolve o número de eventos (0 se a jornada é anterior ao registo) ou -1 se não existe.
+int  taco_eventos(int idx, taco_dia_t *dia, taco_evento_t *out, int max);

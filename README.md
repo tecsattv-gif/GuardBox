@@ -131,6 +131,10 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.0** – **detalhe de cada jornada e contagem maior.**
+  - **TacoGuard → Jornadas**: cada jornada é um botão (com data, horas, condução e km); tocar abre a tela da jornada com a **linha do tempo colorida** como no tacógrafo (verde condução, azul pausa, amarelo martelo, laranja carga), os **totais** e a lista **"O que fez"** com hora e duração de cada atividade e a hora de cada infração. Também dá para ver a **jornada atual** até agora.
+  - O registo das atividades fica na partição de dados da placa (SPIFFS "storage", montada em /dados; não precisa do cartão SD), um ficheiro por jornada, as últimas 28. A jornada aberta fica também na NVS. Jornadas anteriores à 0.8.0 só têm o resumo. Na primeira arrancada a partição é formatada (alguns segundos, em segundo plano).
+  - **Aviso de velocidade excedida maior**: cartão de 460×130 com a contagem em letra grande (56 px) e "Acima de 90 km/h" por cima; no fim mostra "Tempo excedido".
 - **v0.7.2** – **tela TacoGuard sem cortes.**
   - Listas que rolam (TacoGuard, Configurações) com mais espaço no fim: a nota do regulamento e o último cartão já sobem acima da moldura.
   - "Condução hoje": "martelo • pausas • 10 h extra: 2" (antes "10 h: 2 esta semana", que encostava à borda); os textos pequenos dos cartões terminam em "…" se não couberem.

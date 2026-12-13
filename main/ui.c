@@ -83,7 +83,7 @@ static lv_obj_t *tela_nova(void)
 // ---------------------------------------------------------------- painel
 static lv_obj_t *s_painel;
 static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt;
-static lv_obj_t *s_estado, *s_hdop, *s_pos, *s_aviso, *s_aviso_txt;
+static lv_obj_t *s_estado, *s_hdop, *s_pos, *s_aviso, *s_aviso_txt, *s_aviso_num;
 static lv_obj_t *s_lim_valor;
 static int64_t   s_acima_desde = 0;   // quando passou do limite (us), 0 = não está acima
 
@@ -185,12 +185,18 @@ static void atualizar_painel(lv_timer_t *t)
         cor_velocidade(COR_VERMELHO);
         lv_obj_clear_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
         if (resta > 0) {
-            snprintf(buf, sizeof buf, "Acima de %d km/h  •  %d:%02d", g_cfg.limite_kmh, resta / 60, resta % 60);
+            snprintf(buf, sizeof buf, "Acima de %d km/h", g_cfg.limite_kmh);
+            char nb[16];
+            snprintf(nb, sizeof nb, "%d:%02d", resta / 60, resta % 60);
+            lv_obj_set_style_text_font(s_aviso_num, &gb_font_56, 0);
+            lv_label_set_text(s_aviso_num, nb);
             // últimos 20 segundos: o aviso pisca
             bool pisca = resta <= 20 && ((agora / 500000) % 2);
             lv_obj_set_style_bg_opa(s_aviso, pisca ? LV_OPA_40 : LV_OPA_COVER, 0);
         } else {
-            snprintf(buf, sizeof buf, "Velocidade excedida — tempo excedido");
+            snprintf(buf, sizeof buf, "Velocidade excedida");
+            lv_obj_set_style_text_font(s_aviso_num, &gb_font_34, 0);
+            lv_label_set_text(s_aviso_num, "Tempo excedido");
             lv_obj_set_style_bg_opa(s_aviso, LV_OPA_COVER, 0);
         }
         lv_label_set_text(s_aviso_txt, buf);
@@ -807,13 +813,15 @@ static void criar_painel(void)
     // faixa de aviso (escondida até passar do limite)
     s_aviso = lv_obj_create(s_painel);
     lv_obj_remove_style_all(s_aviso);
-    lv_obj_set_size(s_aviso, 460, 54);
-    lv_obj_align(s_aviso, LV_ALIGN_BOTTOM_LEFT, 10, -8);
+    lv_obj_set_size(s_aviso, 460, 130);
+    lv_obj_align(s_aviso, LV_ALIGN_BOTTOM_LEFT, 10, -30);   // acima da moldura de baixo
     lv_obj_set_style_bg_color(s_aviso, COR_VERMELHO, 0);
     lv_obj_set_style_bg_opa(s_aviso, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(s_aviso, 14, 0);
     s_aviso_txt = rotulo(s_aviso, &gb_font_24, lv_color_white(), "");
-    lv_obj_center(s_aviso_txt);
+    lv_obj_align(s_aviso_txt, LV_ALIGN_TOP_MID, 0, 8);
+    s_aviso_num = rotulo(s_aviso, &gb_font_56, lv_color_white(), "");
+    lv_obj_align(s_aviso_num, LV_ALIGN_BOTTOM_MID, 0, -6);
     lv_obj_add_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
 
     lv_timer_create(atualizar_painel, 100, NULL);
@@ -1095,6 +1103,188 @@ static void atualizar_ponte_tela(const ponte_info_t *p)
     lv_label_set_text(s_tg_bt_sub, b);
 }
 
+// ---- detalhe de uma jornada (o que se fez)
+static lv_obj_t *s_jd, *s_jd_tit, *s_jd_barra, *s_jd_ini, *s_jd_fim, *s_jd_tot, *s_jd_lista, *s_jd_rol;
+static const char *s_dsem[] = {"Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"};
+
+static void voltar_taco_jd(lv_event_t *e) { (void)e; ir_para(s_taco, false); }
+
+static void data_local(int64_t utc, int *dsem, int *dia, int *mes)
+{
+    int64_t z = config_hora_local(utc) / 86400;
+    *dsem = (int)(((z + 4) % 7 + 7) % 7);
+    z += 719468;   // dias -> data civil
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153;
+    *dia = (int)(doy - (153 * mp + 2) / 5 + 1);
+    *mes = (int)(mp < 10 ? mp + 3 : mp - 9);
+}
+
+static void fmt_dur(char *b, size_t n, int32_t seg)
+{
+    if (seg < 3600) snprintf(b, n, "%ld min", (long)(seg / 60));
+    else fmt_hm(b, n, seg);
+}
+
+static lv_color_t jd_cor(int a)
+{
+    switch (a) {
+        case TACO_CONDUCAO: return COR_DESTAQUE;
+        case TACO_PAUSA:    return lv_color_hex(0x4FA3F7);
+        case TACO_MARTELO:  return COR_AMARELO;
+        case TACO_CARGA:    return lv_color_hex(0xF0883E);
+        default:            return lv_color_hex(0x3A434D);
+    }
+}
+
+static const char *jd_nome(int a)
+{
+    switch (a) {
+        case TACO_CONDUCAO: return "Condução";
+        case TACO_PAUSA:    return "Pausa";
+        case TACO_MARTELO:  return "Martelo";
+        case TACO_CARGA:    return "Carga / descarga";
+        default:            return "?";
+    }
+}
+
+static void abrir_jornada(int idx)
+{
+    static taco_evento_t ev[160];
+    taco_dia_t d;
+    int n = taco_eventos(idx, &d, ev, 160);
+    if (n < 0) return;
+    int32_t total = (int32_t)(d.fim - d.inicio);
+    if (total < 1) total = 1;
+
+    char b[200], a[8], f[8], x[16], y[16], z[16], amp[16];
+    int ds, dia, mes;
+    data_local(d.inicio, &ds, &dia, &mes);
+    fmt_hora(a, sizeof a, d.inicio);
+    fmt_hora(f, sizeof f, d.fim);
+    snprintf(b, sizeof b, "%s %d/%02d  •  %s–%s%s", s_dsem[ds], dia, mes, a, idx < 0 ? "agora" : f, idx < 0 ? " (aberta)" : "");
+    lv_label_set_text(s_jd_tit, b);
+    lv_label_set_text(s_jd_ini, a);
+    lv_label_set_text(s_jd_fim, idx < 0 ? "agora" : f);
+
+    fmt_hm(x, sizeof x, d.cond);
+    fmt_hm(y, sizeof y, d.trab);
+    fmt_hm(z, sizeof z, d.pausa);
+    fmt_hm(amp, sizeof amp, total);
+    snprintf(b, sizeof b, "Condução %s  •  martelo %s  •  pausas %s\nAmplitude %s  •  %.0f km  •  infrações: %d",
+             x, y, z, amp, d.km, d.infr);
+    lv_label_set_text(s_jd_tot, b);
+    lv_obj_set_style_text_color(s_jd_tot, d.infr ? COR_VERMELHO : COR_TEXTO, 0);
+
+    // faixa do tempo, como no tacógrafo
+    lv_obj_clean(s_jd_barra);
+    const int W = 732;
+    int32_t t0 = 0;
+    int ativ = -1;   // antes do primeiro registo: desconhecido (cinzento)
+    static char lista[5000];
+    int p = 0;
+    lista[0] = 0;
+    for (int i = 0; i <= n; i++) {
+        bool fim = i == n;
+        if (!fim && ev[i].tipo >= 10) {
+            char h[8];
+            fmt_hora(h, sizeof h, d.inicio + ev[i].t);
+            const char *q = ev[i].tipo == TEV_INFR_VEL ? "excesso de velocidade"
+                          : ev[i].tipo == TEV_INFR_PAUSA ? "4h30 sem pausa" : "condução diária excedida";
+            if (p < (int)sizeof lista - 100) p += snprintf(lista + p, sizeof lista - p, "%s   INFRAÇÃO: %s\n", h, q);
+            continue;
+        }
+        int32_t t1 = fim ? total : ev[i].t;
+        if (t1 > total) t1 = total;
+        if (t1 < t0) t1 = t0;
+        if (t1 > t0) {
+            int x0 = (int)((int64_t)t0 * W / total), x1 = (int)((int64_t)t1 * W / total);
+            if (x1 <= x0) x1 = x0 + 1;
+            lv_obj_t *r = lv_obj_create(s_jd_barra);
+            lv_obj_remove_style_all(r);
+            lv_obj_set_pos(r, x0, 0);
+            lv_obj_set_size(r, x1 - x0, 44);
+            lv_obj_set_style_bg_color(r, jd_cor(ativ), 0);
+            lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
+            lv_obj_clear_flag(r, LV_OBJ_FLAG_CLICKABLE);
+            if (ativ >= 0) {
+                char h0[8], h1[8], du[16];
+                fmt_hora(h0, sizeof h0, d.inicio + t0);
+                fmt_hora(h1, sizeof h1, d.inicio + t1);
+                fmt_dur(du, sizeof du, t1 - t0);
+                if (p < (int)sizeof lista - 100)
+                    p += snprintf(lista + p, sizeof lista - p, "%s–%s   %s   %s\n", h0, h1, jd_nome(ativ), du);
+            }
+        }
+        if (fim) break;
+        t0 = t1;
+        ativ = ev[i].tipo;
+    }
+    if (n == 0)
+        snprintf(lista, sizeof lista, "Esta jornada é de antes da versão 0.8.0: só há o resumo, sem as atividades.");
+    else if (p > 0 && lista[p - 1] == '\n')
+        lista[p - 1] = 0;
+    lv_label_set_text(s_jd_lista, lista);
+    lv_obj_scroll_to_y(s_jd_rol, 0, LV_ANIM_OFF);
+    ir_para(s_jd, true);
+}
+
+static void jd_abrir_cb(lv_event_t *e) { abrir_jornada((int)(intptr_t)lv_event_get_user_data(e)); }
+
+static void criar_jornada_tela(void)
+{
+    s_jd = tela_nova();
+    botao_voltar(s_jd, voltar_taco_jd);
+    s_jd_tit = rotulo(s_jd, &gb_font_24, COR_TEXTO, "");
+    lv_obj_align(s_jd_tit, LV_ALIGN_TOP_LEFT, 186, 22);
+    s_jd_rol = lista_rola(s_jd, 408);
+
+    lv_obj_t *c = cartao_l(s_jd_rol, 116, "Linha do tempo");
+    s_jd_barra = lv_obj_create(c);
+    lv_obj_remove_style_all(s_jd_barra);
+    lv_obj_set_size(s_jd_barra, 732, 44);
+    lv_obj_set_pos(s_jd_barra, 0, 28);
+    lv_obj_set_style_bg_color(s_jd_barra, lv_color_hex(0x2A323B), 0);
+    lv_obj_set_style_bg_opa(s_jd_barra, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_jd_barra, 8, 0);
+    lv_obj_set_style_clip_corner(s_jd_barra, true, 0);
+    lv_obj_clear_flag(s_jd_barra, LV_OBJ_FLAG_SCROLLABLE);
+    s_jd_ini = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_set_pos(s_jd_ini, 0, 76);
+    s_jd_fim = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_align(s_jd_fim, LV_ALIGN_TOP_RIGHT, 0, 76);
+    // legenda
+    static const int leg[] = {TACO_CONDUCAO, TACO_PAUSA, TACO_MARTELO, TACO_CARGA};
+    static const char *legt[] = {"Condução", "Pausa", "Martelo", "Carga"};
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t *q = lv_obj_create(c);
+        lv_obj_remove_style_all(q);
+        lv_obj_set_size(q, 14, 14);
+        lv_obj_set_pos(q, 110 + i * 130, 80);
+        lv_obj_set_style_bg_color(q, jd_cor(leg[i]), 0);
+        lv_obj_set_style_bg_opa(q, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(q, 3, 0);
+        lv_obj_t *lt = rotulo(c, &gb_font_18, COR_FRACO, legt[i]);
+        lv_obj_set_pos(lt, 130 + i * 130, 76);
+    }
+
+    c = cartao_l(s_jd_rol, 104, "Totais");
+    s_jd_tot = rotulo(c, &gb_font_24, COR_TEXTO, "");
+    lv_obj_set_width(s_jd_tot, 732);
+    lv_label_set_long_mode(s_jd_tot, LV_LABEL_LONG_WRAP);
+    lv_obj_align(s_jd_tot, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+
+    c = cartao_l(s_jd_rol, 100, "O que fez");
+    lv_obj_set_height(c, LV_SIZE_CONTENT);
+    s_jd_lista = rotulo(c, &gb_font_24, COR_TEXTO, "");
+    lv_obj_set_width(s_jd_lista, 732);
+    lv_label_set_long_mode(s_jd_lista, LV_LABEL_LONG_WRAP);
+    lv_obj_set_pos(s_jd_lista, 0, 32);
+}
+
 static void criar_taco(void)
 {
     s_taco = tela_nova();
@@ -1198,10 +1388,17 @@ static void criar_taco(void)
     lv_obj_align(s_tg_infr, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     // histórico
-    c = cartao_l(l, 300, "Últimas jornadas");
-    s_tg_hist = rotulo(c, &gb_font_18, COR_TEXTO, "–");
-    lv_obj_set_width(s_tg_hist, 730);
-    lv_obj_align(s_tg_hist, LV_ALIGN_TOP_LEFT, 0, 30);
+    c = cartao_l(l, 100, "Jornadas  •  toque para ver o que fez");
+    lv_obj_set_height(c, LV_SIZE_CONTENT);
+    s_tg_hist = lv_obj_create(c);
+    lv_obj_remove_style_all(s_tg_hist);
+    lv_obj_set_width(s_tg_hist, 732);
+    lv_obj_set_height(s_tg_hist, LV_SIZE_CONTENT);
+    lv_obj_set_pos(s_tg_hist, 0, 32);
+    lv_obj_set_flex_flow(s_tg_hist, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(s_tg_hist, 8, 0);
+    lv_obj_clear_flag(s_tg_hist, LV_OBJ_FLAG_SCROLLABLE);
+    criar_jornada_tela();
 
     lv_obj_t *nota = rotulo(l, &gb_font_18, COR_FRACO,
                             "Regulamento CE 561/2006. Pausa: 45 min ou 15 + 30 min. O tacógrafo do camião\n"
@@ -1309,28 +1506,40 @@ static void atualizar_taco_tela(const taco_info_t *t)
     static int64_t ult_hist = -1;
     taco_dia_t h[8];
     int n = taco_historico(h, 8);
-    int64_t marca = n ? h[0].fim + n : 0;
+    int64_t marca = (n ? h[0].fim + n : 0) * 2 + (t->aberta ? 1 : 0) + (t->aberta ? t->inicio * 4 : 0);
     if (marca != ult_hist) {
         ult_hist = marca;
-        static const char *ds[] = {"Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"};
-        int p = 0;
-        b[0] = 0;
-        static char hb[900];
-        hb[0] = 0;
+        lv_obj_clean(s_tg_hist);
+        char hb[160];
+        if (t->aberta) {
+            char a[8];
+            fmt_hora(a, sizeof a, t->inicio);
+            snprintf(hb, sizeof hb, "Jornada atual  •  desde %s  •  ver até agora", a);
+            lv_obj_t *bt = botao(s_tg_hist, &gb_font_18, hb, 732, 48, jd_abrir_cb);
+            lv_obj_remove_event_cb(bt, jd_abrir_cb);
+            lv_obj_add_event_cb(bt, jd_abrir_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
+            lv_obj_set_style_text_color(lv_obj_get_child(bt, 0), COR_DESTAQUE, 0);
+        }
         for (int i = 0; i < n; i++) {
-            int64_t l = config_hora_local(h[i].inicio);
-            int64_t dias = l / 86400;
-            int dsem = (int)((dias + 4) % 7);
+            int ds, dia, mes;
+            data_local(h[i].inicio, &ds, &dia, &mes);
             char a[8], f[8], cnd[16];
             fmt_hora(a, sizeof a, h[i].inicio);
             fmt_hora(f, sizeof f, h[i].fim);
             fmt_hm(cnd, sizeof cnd, h[i].cond);
-            // dia do mês a partir dos dias (aproximação: usa a data local)
-            p += snprintf(hb + p, sizeof hb - p, "%s  %s–%s  •  condução %s  •  %.0f km%s\n",
-                          ds[dsem], a, f, cnd, h[i].km, h[i].infr ? "  •  infrações" : "");
-            if (p >= (int)sizeof hb - 1) break;
+            snprintf(hb, sizeof hb, "%s %d/%02d   %s–%s   •   condução %s   •   %.0f km%s",
+                     s_dsem[ds], dia, mes, a, f, cnd, h[i].km, h[i].infr ? "   •   infrações" : "");
+            lv_obj_t *bt = botao(s_tg_hist, &gb_font_18, hb, 732, 48, jd_abrir_cb);
+            lv_obj_remove_event_cb(bt, jd_abrir_cb);
+            lv_obj_add_event_cb(bt, jd_abrir_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            lv_obj_t *lb = lv_obj_get_child(bt, 0);
+            lv_obj_align(lb, LV_ALIGN_LEFT_MID, 14, 0);
+            if (h[i].infr) lv_obj_set_style_text_color(lb, COR_VERMELHO, 0);
         }
-        lv_label_set_text(s_tg_hist, n ? hb : "Ainda não há jornadas encerradas");
+        if (!t->aberta && n == 0) {
+            lv_obj_t *l = rotulo(s_tg_hist, &gb_font_18, COR_FRACO, "Ainda não há jornadas");
+            (void)l;
+        }
     }
 }
 

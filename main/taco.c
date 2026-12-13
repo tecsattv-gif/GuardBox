@@ -19,6 +19,8 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "esp_spiffs.h"
+#include <stdio.h>
 
 #include "audio.h"
 #include "config.h"
@@ -30,6 +32,8 @@ static const char *TAG = "taco";
 #define MINUTOS(x) ((int32_t)((x) * 60))
 #define MAX_HIST 28
 #define MAGIC 0x54414331u   // "TAC1"
+#define MAX_EV 160
+#define DADOS "/dados"        // partição "storage" (SPIFFS): registo de cada jornada
 
 typedef struct {
     uint32_t magic;
@@ -46,6 +50,9 @@ static estado_t s;
 static taco_dia_t s_hist[MAX_HIST];
 static int s_nhist = 0;
 static SemaphoreHandle_t s_mx;
+static taco_evento_t s_ev[MAX_EV];   // registo da jornada aberta
+static int s_nev = 0;
+static bool s_fs_ok = false;
 
 // detecção de movimento
 static int s_andando_s = 0, s_parado_s = 0;
@@ -67,6 +74,8 @@ static void guardar(void)
     if (nvs_open("taco", NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_blob(h, "estado", &s, sizeof s);
     nvs_set_blob(h, "hist", s_hist, sizeof(taco_dia_t) * s_nhist);
+    if (s_nev > 0) nvs_set_blob(h, "ev", s_ev, sizeof(taco_evento_t) * s_nev);
+    else nvs_erase_key(h, "ev");
     nvs_commit(h);
     nvs_close(h);
 }
@@ -82,8 +91,88 @@ static void carregar(void)
     if (nvs_get_blob(h, "estado", &t, &n) == ESP_OK && n == sizeof t && t.magic == MAGIC) s = t;
     n = sizeof s_hist;
     if (nvs_get_blob(h, "hist", s_hist, &n) == ESP_OK) s_nhist = n / sizeof(taco_dia_t);
+    n = sizeof s_ev;
+    if (nvs_get_blob(h, "ev", s_ev, &n) == ESP_OK) s_nev = n / sizeof(taco_evento_t);
     nvs_close(h);
     ESP_LOGI(TAG, "jornada %s, %d dias no historico", s.aberta ? "aberta" : "fechada", s_nhist);
+}
+
+// ------------------------------------------------------------------ registo da jornada
+static void ficheiro(char *b, size_t n, int64_t inicio)
+{
+    snprintf(b, n, DADOS "/j%lld.bin", (long long)inicio);
+}
+
+static void ev_add(uint8_t tipo, int64_t quando)
+{
+    if (!s.aberta) return;
+    int32_t t = (int32_t)(quando - s.inicio);
+    if (t < 0) t = 0;
+    if (tipo < 10) {
+        int u = -1;   // última mudança de atividade
+        for (int i = s_nev - 1; i >= 0; i--) if (s_ev[i].tipo < 10) { u = i; break; }
+        if (u >= 0 && s_ev[u].tipo == tipo) return;
+        if (u >= 0 && s_ev[u].t >= t) {   // a escolha vale desde que parou: substitui
+            s_ev[u].tipo = tipo;
+            int p = -1;
+            for (int i = u - 1; i >= 0; i--) if (s_ev[i].tipo < 10) { p = i; break; }
+            if (p >= 0 && s_ev[p].tipo == tipo) {   // ficou igual à anterior: junta
+                memmove(&s_ev[u], &s_ev[u + 1], sizeof(taco_evento_t) * (s_nev - u - 1));
+                s_nev--;
+            }
+            return;
+        }
+    }
+    if (s_nev >= MAX_EV) return;
+    s_ev[s_nev].t = t;
+    s_ev[s_nev].tipo = tipo;
+    s_nev++;
+}
+
+static void ev_gravar(int64_t inicio)
+{
+    if (!s_fs_ok || s_nev == 0) return;
+    char f[40];
+    ficheiro(f, sizeof f, inicio);
+    FILE *fp = fopen(f, "wb");
+    if (!fp) { ESP_LOGW(TAG, "nao consegui gravar %s", f); return; }
+    fwrite(s_ev, sizeof(taco_evento_t), s_nev, fp);
+    fclose(fp);
+}
+
+static int ev_ler(int64_t inicio, taco_evento_t *out, int max)
+{
+    if (!s_fs_ok) return 0;
+    char f[40];
+    ficheiro(f, sizeof f, inicio);
+    FILE *fp = fopen(f, "rb");
+    if (!fp) return 0;
+    int n = (int)fread(out, sizeof(taco_evento_t), max, fp);
+    fclose(fp);
+    return n;
+}
+
+static void ev_apagar(int64_t inicio)
+{
+    if (!s_fs_ok) return;
+    char f[40];
+    ficheiro(f, sizeof f, inicio);
+    remove(f);
+}
+
+static void montar_dados(void *arg)
+{
+    (void)arg;
+    esp_vfs_spiffs_conf_t c = {
+        .base_path = DADOS, .partition_label = "storage",
+        .max_files = 3, .format_if_mount_failed = true,
+    };
+    esp_err_t e = esp_vfs_spiffs_register(&c);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    s_fs_ok = e == ESP_OK;
+    xSemaphoreGive(s_mx);
+    ESP_LOGI(TAG, "registo das jornadas: %s", s_fs_ok ? "ok" : esp_err_to_name(e));
+    vTaskDelete(NULL);
 }
 
 // ------------------------------------------------------------------ regras
@@ -127,6 +216,7 @@ static void mudar(taco_ativ_t a, int64_t agora)
     fim_segmento(agora);
     s.atividade = a;
     s.inicio_ativ = agora;
+    ev_add(a, agora);
     ESP_LOGI(TAG, "atividade -> %d", a);
 }
 
@@ -174,11 +264,13 @@ static void avisos(int64_t agora)
         if (s.cond_cont >= H(4.5) && !(s.avisos & AV_PAUSA)) {
             s.avisos |= AV_PAUSA;
             s.infr_cont++;
+            ev_add(TEV_INFR_PAUSA, agora);
             audio_falar1("pausa_agora");
         }
         if (s.cond_dia >= lim_dia() && !(s.avisos & AV_DIA)) {
             s.avisos |= AV_DIA;
             s.infr_dia++;
+            ev_add(TEV_INFR_DIA, agora);
             audio_falar1("conducao_excedida");
         }
     }
@@ -280,6 +372,7 @@ void taco_iniciar(void)
 {
     s_mx = xSemaphoreCreateMutex();
     carregar();
+    xTaskCreate(montar_dados, "taco_fs", 4096, NULL, 2, NULL);   // a 1.ª vez formata (demora)
     xTaskCreate(tarefa, "taco", 4096, NULL, 4, NULL);
 }
 
@@ -357,6 +450,8 @@ void taco_iniciar_jornada(void)
         s.atividade = s_parado ? TACO_MARTELO : TACO_CONDUCAO;
         s.inicio_ativ = agora;
         s_reset_neste_seg = false;
+        s_nev = 0;
+        ev_add(s.atividade, agora);
         guardar();
         ESP_LOGI(TAG, "jornada iniciada");
     }
@@ -374,6 +469,9 @@ void taco_encerrar_jornada(void)
             .cond = s.cond_dia, .trab = s.trab_dia, .pausa = s.pausa_dia,
             .km = s.km_dia, .infr = (uint8_t)(s.infr_vel + s.infr_cont + s.infr_dia),
         };
+        if (s_nhist == MAX_HIST) ev_apagar(s_hist[MAX_HIST - 1].inicio);   // a mais antiga sai
+        ev_gravar(s.inicio);
+        s_nev = 0;
         memmove(&s_hist[1], &s_hist[0], sizeof(taco_dia_t) * (MAX_HIST - 1));
         s_hist[0] = d;
         if (s_nhist < MAX_HIST) s_nhist++;
@@ -406,9 +504,12 @@ void taco_reabrir_jornada(void)
         // o tempo fechado conta como pausa (o motorista não estava a trabalhar)
         s.pausa_dia = d.pausa + (int32_t)(agora - d.fim);
         s.km_dia = d.km;
+        s_nev = ev_ler(d.inicio, s_ev, MAX_EV);
+        ev_apagar(d.inicio);
         s.atividade = TACO_PAUSA;
         s.inicio_ativ = d.fim;
         s.fim_anterior = 0;
+        ev_add(TACO_PAUSA, d.fim);
         s_reset_neste_seg = false;
         guardar();
         ESP_LOGI(TAG, "jornada reaberta");
@@ -429,6 +530,7 @@ void taco_definir_atividade(taco_ativ_t a)
             if (s.trab_dia < 0) s.trab_dia = 0;
             s.atividade = a;
             s.inicio_ativ = s_parado_desde;
+            ev_add(a, s_parado_desde);
             if (a == TACO_PAUSA) s.pausa_dia += ja;
             else s.trab_dia += ja;
         } else {
@@ -443,7 +545,7 @@ void taco_definir_atividade(taco_ativ_t a)
 void taco_infracao_velocidade(void)
 {
     xSemaphoreTake(s_mx, portMAX_DELAY);
-    if (s.aberta) s.infr_vel++;
+    if (s.aberta) { s.infr_vel++; ev_add(TEV_INFR_VEL, s.ultimo_t); }
     xSemaphoreGive(s_mx);
 }
 
@@ -452,6 +554,29 @@ int taco_historico(taco_dia_t *out, int max)
     xSemaphoreTake(s_mx, portMAX_DELAY);
     int n = s_nhist < max ? s_nhist : max;
     memcpy(out, s_hist, sizeof(taco_dia_t) * n);
+    xSemaphoreGive(s_mx);
+    return n;
+}
+
+int taco_eventos(int idx, taco_dia_t *dia, taco_evento_t *out, int max)
+{
+    int n = -1;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (idx < 0) {
+        if (s.aberta) {
+            taco_dia_t d = {
+                .inicio = s.inicio, .fim = s.ultimo_t,
+                .cond = s.cond_dia, .trab = s.trab_dia, .pausa = s.pausa_dia,
+                .km = s.km_dia, .infr = (uint8_t)(s.infr_vel + s.infr_cont + s.infr_dia),
+            };
+            *dia = d;
+            n = s_nev < max ? s_nev : max;
+            memcpy(out, s_ev, sizeof(taco_evento_t) * n);
+        }
+    } else if (idx < s_nhist) {
+        *dia = s_hist[idx];
+        n = ev_ler(s_hist[idx].inicio, out, max);
+    }
     xSemaphoreGive(s_mx);
     return n;
 }
