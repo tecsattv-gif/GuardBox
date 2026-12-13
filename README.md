@@ -123,6 +123,10 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.6.0** – **ponte Bluetooth do tacógrafo e acertos do painel.**
+  - Ligação à ESP32 da ponte (GPIO28/29) e cartão **"Tacógrafo por Bluetooth"** na tela TacoGuard, com teclado para o PIN (ver "Ponte para o tacógrafo").
+  - Velocidade sempre **centrada no arco**, também com 3 algarismos (100 km/h ou mais).
+  - Cartão TacoGuard do painel mais curto ("Condução • 4h10"), para o tempo que ainda pode conduzir não ficar cortado.
 - **v0.5.0** – **o GuardBox completo: som, cartão SD, TacoGuard e SpeedGuard.**
   - **Som** pelo alto-falante da placa (codec ES8311 + amplificador): o bipe do TacoGuard/SpeedGuard e as **vozes gravadas** do cartão SD. Nas Configurações: **Avisos** Voz / Bipe / Mudo, **Voz** Feminina / Masculina, **Volume** com botão Testar.
   - **Velocidade excedida com som**: voz/bipe no início da contagem, "faltam vinte segundos", bipe intermitente nos últimos 20 s, "tempo excedido" no fim (conta como infração no TacoGuard).

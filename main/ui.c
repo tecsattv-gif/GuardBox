@@ -711,6 +711,9 @@ static void criar_painel(void)
     lv_obj_set_style_arc_rounded(s_arco, true, LV_PART_INDICATOR);
 
     s_vel = rotulo(s_painel, &gb_font_speed, COR_DESTAQUE, "--");
+    // largura fixa e texto centrado: "8", "88" e "103" ficam sempre no meio do arco
+    lv_obj_set_width(s_vel, 400);
+    lv_obj_set_style_text_align(s_vel, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align_to(s_vel, s_arco, LV_ALIGN_CENTER, 0, -12);
     s_kmh = rotulo(s_painel, &gb_font_24, COR_FRACO, "km/h");
     lv_obj_align_to(s_kmh, s_arco, LV_ALIGN_BOTTOM_MID, 0, -46);
@@ -1711,7 +1714,7 @@ static void atualizar_extra(lv_timer_t *tm)
         lv_label_set_text(s_pn_taco_tit, "TacoGuard  •  tocar para abrir");
     } else {
         fmt_hm(x, sizeof x, t.pode_conduzir);
-        snprintf(b, sizeof b, "%s  •  pode %s", ativ_txt(t.atividade), x);
+        snprintf(b, sizeof b, "%s  •  %s", ativ_txt(t.atividade), x);
         lv_label_set_text(s_pn_taco_val, b);
         lv_obj_set_style_text_color(s_pn_taco_val, ativ_cor(t.atividade), 0);
         fmt_hm(x, sizeof x, t.falta_pausa);
