@@ -25,7 +25,28 @@ static wifi_rede_t s_redes[WIFI_MAX_REDES];
 static int s_n_redes = 0;
 static esp_timer_handle_t s_retry = NULL;
 static char s_fw[32] = "C6: ?";
-static char s_diag[128] = "A iniciar o chip Wi-Fi…";
+static char s_diag[160] = "A iniciar o chip Wi-Fi…";
+static int s_tentativa = 0;   // 0 = procura com a configuração do C6, 1 = ativa e explícita, 2 = passiva
+
+static esp_err_t iniciar_procura(void)
+{
+    if (s_tentativa == 0) {
+        // sem estrutura: o C6 usa a configuração dele (evita diferenças de versão host/C6)
+        return esp_wifi_scan_start(NULL, false);
+    }
+    wifi_scan_config_t sc = {0};
+    sc.show_hidden = true;
+    sc.channel = 0;                                   // todos os canais
+    if (s_tentativa == 1) {
+        sc.scan_type = WIFI_SCAN_TYPE_ACTIVE;
+        sc.scan_time.active.min = 120;
+        sc.scan_time.active.max = 300;
+    } else {
+        sc.scan_type = WIFI_SCAN_TYPE_PASSIVE;
+        sc.scan_time.passive = 360;
+    }
+    return esp_wifi_scan_start(&sc, false);
+}
 
 static void diag(const char *txt)
 {
@@ -107,10 +128,24 @@ static void eventos(void *arg, esp_event_base_t base, int32_t id, void *data)
         }
         free(ap);
         s_n_redes = k;
+        wifi_event_sta_scan_done_t *sd = data;
+        uint16_t num = 0;
+        esp_wifi_scan_get_ap_num(&num);
+        if (k == 0 && s_tentativa < 2) {
+            // nada visto: tenta outra vez de outra forma (ativa explícita, depois passiva)
+            s_tentativa++;
+            char t[96];
+            snprintf(t, sizeof t, "0 redes (estado %u, num %u) - nova procura %d/2…",
+                     (unsigned)sd->status, (unsigned)num, s_tentativa);
+            diag(t);
+            if (iniciar_procura() == ESP_OK) return;
+        }
         {
-            wifi_event_sta_scan_done_t *sd = data;
-            char t[64];
-            snprintf(t, sizeof t, "procura: estado %u, %u redes vistas", (unsigned)sd->status, (unsigned)sd->number);
+            char t[128];
+            if (k == 0)
+                snprintf(t, sizeof t, "0 redes em 3 procuras. O C6 so ve 2,4 GHz: ponha o hotspot em 2,4 GHz");
+            else
+                snprintf(t, sizeof t, "procura %d: %d redes (estado %u)", s_tentativa + 1, k, (unsigned)sd->status);
             diag(t);
         }
         s_a_procurar = false;
@@ -146,6 +181,7 @@ static void iniciar_task(void *arg)
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, eventos, NULL);
     esp_wifi_set_storage(WIFI_STORAGE_RAM);
     esp_wifi_set_mode(WIFI_MODE_STA);
+    esp_wifi_set_country_code("PT", true);   // canais 1-13 da Europa
     e = esp_wifi_start();
     if (e != ESP_OK) {
         ESP_LOGE(TAG, "esp_wifi_start falhou: %s", esp_err_to_name(e));
@@ -181,8 +217,8 @@ bool wifi_procurar(void)
     if (!s_pronto || s_a_procurar) return false;
     if (s_estado == WIFI_A_LIGAR || s_estado == WIFI_FALHOU) esp_wifi_disconnect();
     esp_timer_stop(s_retry);
-    wifi_scan_config_t sc = {.show_hidden = false};
-    esp_err_t e = esp_wifi_scan_start(&sc, false);
+    s_tentativa = 0;
+    esp_err_t e = iniciar_procura();
     if (e != ESP_OK) {
         char t[64];
         snprintf(t, sizeof t, "procura falhou: %s", esp_err_to_name(e));
