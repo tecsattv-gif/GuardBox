@@ -1,0 +1,199 @@
+// GuardBox - Wi-Fi pelo ESP32-C6 (ESP-Hosted por SDIO, como o firmware de fábrica da Guition)
+#include "wifi.h"
+
+#include <string.h>
+#include "esp_event.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_timer.h"
+#include <stdlib.h>
+#include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "nvs.h"
+
+static const char *TAG = "wifi";
+
+static volatile wifi_estado_t s_estado = WIFI_DESLIGADO;
+static volatile bool s_a_procurar = false;
+static bool s_pronto = false;
+static char s_ssid[33] = "";
+static char s_pass[65] = "";
+static wifi_rede_t s_redes[WIFI_MAX_REDES];
+static int s_n_redes = 0;
+static esp_timer_handle_t s_retry = NULL;
+
+static void guardar_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_str(h, "ssid", s_ssid);
+    nvs_set_str(h, "pass", s_pass);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void ler_nvs(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("wifi", NVS_READONLY, &h) != ESP_OK) return;
+    size_t n = sizeof s_ssid;
+    if (nvs_get_str(h, "ssid", s_ssid, &n) != ESP_OK) s_ssid[0] = 0;
+    n = sizeof s_pass;
+    if (nvs_get_str(h, "pass", s_pass, &n) != ESP_OK) s_pass[0] = 0;
+    nvs_close(h);
+}
+
+static void aplicar_e_ligar(void)
+{
+    if (!s_pronto || s_ssid[0] == 0) return;
+    wifi_config_t c = {0};
+    strncpy((char *)c.sta.ssid, s_ssid, sizeof c.sta.ssid);
+    strncpy((char *)c.sta.password, s_pass, sizeof c.sta.password);
+    c.sta.threshold.authmode = s_pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
+    c.sta.pmf_cfg.capable = true;
+    esp_wifi_disconnect();
+    esp_wifi_set_config(WIFI_IF_STA, &c);
+    s_estado = WIFI_A_LIGAR;
+    ESP_LOGI(TAG, "a ligar a \"%s\"", s_ssid);
+    esp_wifi_connect();
+}
+
+static void retry_cb(void *arg)
+{
+    (void)arg;
+    if (s_estado != WIFI_LIGADO && !s_a_procurar) aplicar_e_ligar();
+}
+
+static void eventos(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+        wifi_event_sta_disconnected_t *d = data;
+        ESP_LOGW(TAG, "desligado (motivo %d)", d->reason);
+        if (s_ssid[0]) {
+            s_estado = WIFI_FALHOU;
+            esp_timer_stop(s_retry);
+            esp_timer_start_once(s_retry, 15 * 1000000ULL);   // tenta de novo em 15 s
+        } else {
+            s_estado = WIFI_DESLIGADO;
+        }
+    } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
+        uint16_t n = WIFI_MAX_REDES;
+        wifi_ap_record_t *ap = calloc(WIFI_MAX_REDES, sizeof(wifi_ap_record_t));
+        int k = 0;
+        if (ap && esp_wifi_scan_get_ap_records(&n, ap) == ESP_OK) {
+            for (int i = 0; i < n && k < WIFI_MAX_REDES; i++) {
+                if (ap[i].ssid[0] == 0) continue;
+                bool repetida = false;
+                for (int j = 0; j < k; j++)
+                    if (strcmp(s_redes[j].ssid, (char *)ap[i].ssid) == 0) repetida = true;
+                if (repetida) continue;
+                strncpy(s_redes[k].ssid, (char *)ap[i].ssid, 32);
+                s_redes[k].ssid[32] = 0;
+                s_redes[k].rssi = ap[i].rssi;
+                s_redes[k].protegida = ap[i].authmode != WIFI_AUTH_OPEN;
+                k++;
+            }
+        }
+        free(ap);
+        s_n_redes = k;
+        s_a_procurar = false;
+        ESP_LOGI(TAG, "procura terminada: %d redes", k);
+        if (s_estado != WIFI_LIGADO && s_ssid[0]) aplicar_e_ligar();
+    } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        ip_event_got_ip_t *e = data;
+        ESP_LOGI(TAG, "ligado a \"%s\", IP " IPSTR, s_ssid, IP2STR(&e->ip_info.ip));
+        s_estado = WIFI_LIGADO;
+    }
+}
+
+static void iniciar_task(void *arg)
+{
+    (void)arg;
+    ESP_ERROR_CHECK(esp_netif_init());
+    esp_err_t e = esp_event_loop_create_default();
+    if (e != ESP_OK && e != ESP_ERR_INVALID_STATE) ESP_ERROR_CHECK(e);
+    esp_netif_create_default_wifi_sta();
+
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    e = esp_wifi_init(&cfg);
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "o chip Wi-Fi (ESP32-C6) nao respondeu: %s", esp_err_to_name(e));
+        s_estado = WIFI_ERRO_CHIP;
+        vTaskDelete(NULL);
+        return;
+    }
+    esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, eventos, NULL);
+    esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, eventos, NULL);
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    e = esp_wifi_start();
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "esp_wifi_start falhou: %s", esp_err_to_name(e));
+        s_estado = WIFI_ERRO_CHIP;
+        vTaskDelete(NULL);
+        return;
+    }
+    s_pronto = true;
+    ESP_LOGI(TAG, "Wi-Fi pronto (ESP32-C6)");
+    if (s_ssid[0]) aplicar_e_ligar();
+    vTaskDelete(NULL);
+}
+
+void wifi_iniciar(void)
+{
+    ler_nvs();
+    const esp_timer_create_args_t t = {.callback = retry_cb, .name = "wifi_retry"};
+    esp_timer_create(&t, &s_retry);
+    // o arranque do C6 pode demorar uns segundos: faz-se numa tarefa à parte
+    xTaskCreate(iniciar_task, "wifi_init", 6144, NULL, 5, NULL);
+}
+
+bool wifi_procurar(void)
+{
+    if (!s_pronto || s_a_procurar) return false;
+    if (s_estado == WIFI_A_LIGAR || s_estado == WIFI_FALHOU) esp_wifi_disconnect();
+    esp_timer_stop(s_retry);
+    wifi_scan_config_t sc = {.show_hidden = false};
+    if (esp_wifi_scan_start(&sc, false) != ESP_OK) return false;
+    s_a_procurar = true;
+    return true;
+}
+
+bool wifi_a_procurar(void) { return s_a_procurar; }
+
+int wifi_resultados(wifi_rede_t *out, int max)
+{
+    int n = s_n_redes < max ? s_n_redes : max;
+    memcpy(out, s_redes, n * sizeof(wifi_rede_t));
+    return n;
+}
+
+void wifi_ligar(const char *ssid, const char *pass)
+{
+    strncpy(s_ssid, ssid, sizeof s_ssid - 1);
+    s_ssid[sizeof s_ssid - 1] = 0;
+    strncpy(s_pass, pass ? pass : "", sizeof s_pass - 1);
+    s_pass[sizeof s_pass - 1] = 0;
+    guardar_nvs();
+    aplicar_e_ligar();
+}
+
+void wifi_esquecer(void)
+{
+    s_ssid[0] = 0;
+    s_pass[0] = 0;
+    guardar_nvs();
+    if (s_pronto) esp_wifi_disconnect();
+    s_estado = WIFI_DESLIGADO;
+}
+
+wifi_estado_t wifi_estado(void) { return s_estado; }
+const char *wifi_ssid(void) { return s_ssid; }
+
+int8_t wifi_rssi(void)
+{
+    wifi_ap_record_t ap;
+    if (s_estado == WIFI_LIGADO && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) return ap.rssi;
+    return 0;
+}

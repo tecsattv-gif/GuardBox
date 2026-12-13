@@ -13,10 +13,12 @@
 #include "lvgl_glue.h"
 #include "gps.h"
 #include "ui.h"
+#include "wifi.h"
+#include "ota.h"
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.3.1"
+#define GUARDBOX_VERSION "0.4.0"
 
 // diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
 // está. Se a tela travar, a última linha mostra onde.
@@ -71,6 +73,12 @@ void app_main(void)
         ui_start(GUARDBOX_VERSION);
         lvgl_glue_unlock();
     }
+
+    // Wi-Fi (ESP32-C6) e atualização automática
+    board_p4_boot_step = "wifi";
+    wifi_iniciar();
+    ota_iniciar(GUARDBOX_VERSION);
+    ota_marcar_valida();   // chegou até aqui: a versão arranca bem
 
     board_p4_boot_step = "a funcionar";
     // registo no monitor USB (útil para testes)

@@ -20,7 +20,7 @@ jobs:
           esp_idf_version: v5.5.4
           target: esp32p4
           command: |
-            idf.py build && cd build && esptool.py --chip esp32p4 merge_bin -o guardbox-completo.bin @flash_args
+            idf.py build && (grep -E "HOSTED_SDIO|HOSTED_.*(CLK|CMD|D0|D1|D2|D3|RESET)|SLAVE_IDF_TARGET|ESP_HOSTED_.*_INTERFACE" sdkconfig || true) && cd build && esptool.py --chip esp32p4 merge_bin -o guardbox-completo.bin @flash_args
 
       - name: Compilar teste-luz (diagnóstico mínimo)
         uses: espressif/esp-idf-ci-action@v1

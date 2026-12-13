@@ -4,12 +4,15 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <string.h>
 #include <math.h>
 #include "lvgl.h"
 #include "esp_timer.h"
 #include "gps.h"
 #include "config.h"
 #include "board_p4.h"
+#include "wifi.h"
+#include "ota.h"
 
 LV_FONT_DECLARE(gb_font_18);
 LV_FONT_DECLARE(gb_font_24);
@@ -25,7 +28,6 @@ LV_FONT_DECLARE(gb_font_speed);
 #define COR_AMARELO   lv_color_hex(0xF5C542)
 #define COR_VERMELHO  lv_color_hex(0xE5484D)
 
-#define CONTAGEM_S     60     // contagem de velocidade excedida (1 minuto)
 #define VEL_MAX_ARCO  130
 
 static const char *s_versao = "";
@@ -120,7 +122,9 @@ static void atualizar_painel(lv_timer_t *t)
 
     // hora
     if (!sem_dados && g.year > 2000) {
-        int h = (g.hour + g_cfg.fuso + (verao_europeu(&g) ? 1 : 0)) % 24;
+        static const int desvio[] = {0, 1, 2, -3};   // Portugal/UK, Europa Central, Europa Leste, Brasil
+        int verao = (g_cfg.fuso <= 2 && verao_europeu(&g)) ? 1 : 0;   // o Brasil não tem horário de verão
+        int h = ((g.hour + desvio[g_cfg.fuso] + verao) % 24 + 24) % 24;
         snprintf(buf, sizeof buf, "%02d:%02u", h, g.min);
         lv_label_set_text(s_hora, buf);
     }
@@ -151,7 +155,7 @@ static void atualizar_painel(lv_timer_t *t)
     if (v > g_cfg.limite_kmh) {
         if (s_acima_desde == 0) s_acima_desde = agora;
         int passados = (int)((agora - s_acima_desde) / 1000000);
-        int resta = CONTAGEM_S - passados;
+        int resta = g_cfg.contagem_s - passados;
         cor_velocidade(COR_VERMELHO);
         lv_obj_clear_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
         if (resta > 0) {
@@ -183,8 +187,10 @@ static lv_obj_t *info(lv_obj_t *pai, int y, const char *titulo, lv_obj_t **valor
 
 
 // ---------------------------------------------------------------- configurações
-static lv_obj_t *s_config;
-static lv_obj_t *s_cfg_lim, *s_cfg_bri;
+static lv_obj_t *s_config, *s_wifi_tela, *s_senha_tela;
+static lv_obj_t *s_cfg_lim, *s_cfg_cont, *s_cfg_bri, *s_cfg_wifi, *s_cfg_ota;
+static lv_obj_t *s_wf_estado, *s_wf_lista, *s_senha_tit, *s_senha_ta;
+static char s_rede_escolhida[33];
 
 static void aplicar_brilho(void)
 {
@@ -199,8 +205,19 @@ static void atualizar_lim(void)
     if (s_lim_valor) lv_label_set_text(s_lim_valor, b);
 }
 
+static void atualizar_cont(void)
+{
+    char b[24];
+    if (g_cfg.contagem_s % 60 == 0) snprintf(b, sizeof b, "%d min", g_cfg.contagem_s / 60);
+    else if (g_cfg.contagem_s > 60) snprintf(b, sizeof b, "%d:%02d min", g_cfg.contagem_s / 60, g_cfg.contagem_s % 60);
+    else snprintf(b, sizeof b, "%d s", g_cfg.contagem_s);
+    lv_label_set_text(s_cfg_cont, b);
+}
+
 static void lim_menos(lv_event_t *e) { (void)e; if (g_cfg.limite_kmh > 60) g_cfg.limite_kmh--; atualizar_lim(); config_guardar(); }
 static void lim_mais(lv_event_t *e)  { (void)e; if (g_cfg.limite_kmh < 130) g_cfg.limite_kmh++; atualizar_lim(); config_guardar(); }
+static void cont_menos(lv_event_t *e) { (void)e; if (g_cfg.contagem_s > 10) g_cfg.contagem_s -= (g_cfg.contagem_s > 60 ? 15 : 5); atualizar_cont(); config_guardar(); }
+static void cont_mais(lv_event_t *e)  { (void)e; if (g_cfg.contagem_s < 300) g_cfg.contagem_s += (g_cfg.contagem_s >= 60 ? 15 : 5); atualizar_cont(); config_guardar(); }
 
 static void bri_muda(lv_event_t *e)
 {
@@ -217,24 +234,22 @@ static void fuso_muda(lv_event_t *e)
 {
     lv_obj_t *bm = lv_event_get_target(e);
     uint16_t id = lv_btnmatrix_get_selected_btn(bm);
-    if (id > 2) return;
+    if (id > 3) return;
     g_cfg.fuso = id;
     config_guardar();
 }
 
-static void voltar(lv_event_t *e)
+static void ir_para(lv_obj_t *tela, bool frente)
 {
-    (void)e;
-    lv_scr_load_anim(s_painel, LV_SCR_LOAD_ANIM_MOVE_RIGHT, 250, 0, false);
+    lv_scr_load_anim(tela, frente ? LV_SCR_LOAD_ANIM_MOVE_LEFT : LV_SCR_LOAD_ANIM_MOVE_RIGHT, 250, 0, false);
 }
 
-static void abrir_config(lv_event_t *e)
-{
-    (void)e;
-    lv_scr_load_anim(s_config, LV_SCR_LOAD_ANIM_MOVE_LEFT, 250, 0, false);
-}
+static void voltar_painel(lv_event_t *e) { (void)e; ir_para(s_painel, false); }
+static void voltar_config(lv_event_t *e) { (void)e; ir_para(s_config, false); }
+static void voltar_wifi(lv_event_t *e)   { (void)e; ir_para(s_wifi_tela, false); }
+static void abrir_config(lv_event_t *e)  { (void)e; ir_para(s_config, true); }
 
-static lv_obj_t *botao(lv_obj_t *pai, const char *sym, int w, int h, lv_event_cb_t cb)
+static lv_obj_t *botao(lv_obj_t *pai, const lv_font_t *f, const char *txt, int w, int h, lv_event_cb_t cb)
 {
     lv_obj_t *b = lv_btn_create(pai);
     lv_obj_remove_style_all(b);
@@ -245,55 +260,216 @@ static lv_obj_t *botao(lv_obj_t *pai, const char *sym, int w, int h, lv_event_cb
     lv_obj_set_style_radius(b, 12, 0);
     lv_obj_set_ext_click_area(b, 8);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *l = rotulo(b, &lv_font_montserrat_20, COR_TEXTO, sym);
+    lv_obj_t *l = rotulo(b, f, COR_TEXTO, txt);
     lv_obj_center(l);
     return b;
+}
+
+static lv_obj_t *botao_voltar(lv_obj_t *tela, lv_event_cb_t cb)
+{
+    lv_obj_t *v = botao(tela, &gb_font_24, "", 150, 52, cb);
+    lv_obj_set_style_bg_color(v, COR_CARTAO, 0);
+    lv_obj_align(v, LV_ALIGN_TOP_LEFT, 16, 10);
+    lv_obj_t *l = lv_obj_get_child(v, 0);
+    lv_label_set_text(l, "Voltar");
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 44, 0);
+    lv_obj_t *vs = rotulo(v, &lv_font_montserrat_20, COR_TEXTO, LV_SYMBOL_LEFT);
+    lv_obj_align(vs, LV_ALIGN_LEFT_MID, 14, 0);
+    return v;
+}
+
+// linha do menu: título, descrição (opcional) e um espaço à direita para os controlos
+static lv_obj_t *linha(lv_obj_t *lista, int h, const char *titulo, const char *desc)
+{
+    lv_obj_t *c = cartao(lista, 0, 0, 760, h);
+    lv_obj_t *t = rotulo(c, &gb_font_24, COR_TEXTO, titulo);
+    lv_obj_align(t, LV_ALIGN_LEFT_MID, 0, desc ? -14 : 0);
+    if (desc) {
+        lv_obj_t *d = rotulo(c, &gb_font_18, COR_FRACO, desc);
+        lv_obj_align(d, LV_ALIGN_LEFT_MID, 0, 18);
+    }
+    return c;
+}
+
+// controlo  [−]  valor  [+]
+static lv_obj_t *menos_mais(lv_obj_t *c, lv_event_cb_t menos, lv_event_cb_t mais)
+{
+    lv_obj_t *bp = botao(c, &lv_font_montserrat_20, LV_SYMBOL_PLUS, 72, 60, mais);
+    lv_obj_align(bp, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_t *v = rotulo(c, &gb_font_34, COR_DESTAQUE, "");
+    lv_obj_set_width(v, 160);
+    lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(v, LV_ALIGN_RIGHT_MID, -80, 0);
+    lv_obj_t *bm = botao(c, &lv_font_montserrat_20, LV_SYMBOL_MINUS, 72, 60, menos);
+    lv_obj_align(bm, LV_ALIGN_RIGHT_MID, -248, 0);
+    return v;
+}
+
+// ---- Wi-Fi: lista de redes e palavra-passe
+static void wifi_ver_lista(lv_event_t *e);
+
+static void senha_ok(lv_event_t *e)
+{
+    (void)e;
+    wifi_ligar(s_rede_escolhida, lv_textarea_get_text(s_senha_ta));
+    ir_para(s_wifi_tela, false);
+}
+
+static void senha_ver(lv_event_t *e)
+{
+    (void)e;
+    lv_textarea_set_password_mode(s_senha_ta, !lv_textarea_get_password_mode(s_senha_ta));
+}
+
+static void escolher_rede(lv_event_t *e)
+{
+    lv_obj_t *b = lv_event_get_target(e);
+    const wifi_rede_t *r = lv_event_get_user_data(e);
+    (void)b;
+    strncpy(s_rede_escolhida, r->ssid, sizeof s_rede_escolhida - 1);
+    if (!r->protegida) {
+        wifi_ligar(s_rede_escolhida, "");
+        return;
+    }
+    char t[64];
+    snprintf(t, sizeof t, "Palavra-passe de \"%s\"", s_rede_escolhida);
+    lv_label_set_text(s_senha_tit, t);
+    lv_textarea_set_text(s_senha_ta, "");
+    lv_textarea_set_password_mode(s_senha_ta, true);
+    ir_para(s_senha_tela, true);
+}
+
+static wifi_rede_t s_redes_ui[WIFI_MAX_REDES];
+static bool s_lista_pendente = false;
+
+static void encher_lista(void)
+{
+    lv_obj_clean(s_wf_lista);
+    int n = wifi_resultados(s_redes_ui, WIFI_MAX_REDES);
+    if (n == 0) {
+        lv_obj_t *l = rotulo(s_wf_lista, &gb_font_24, COR_FRACO, "Nenhuma rede encontrada");
+        (void)l;
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        lv_obj_t *b = botao(s_wf_lista, &gb_font_24, s_redes_ui[i].ssid, 740, 62, escolher_rede);
+        lv_obj_set_style_bg_color(b, COR_CARTAO, 0);
+        lv_obj_t *l = lv_obj_get_child(b, 0);
+        lv_obj_align(l, LV_ALIGN_LEFT_MID, 18, 0);
+        lv_obj_remove_event_cb(b, escolher_rede);
+        lv_obj_add_event_cb(b, escolher_rede, LV_EVENT_CLICKED, &s_redes_ui[i]);
+        char info[24];
+        int barras = s_redes_ui[i].rssi > -55 ? 4 : s_redes_ui[i].rssi > -67 ? 3 : s_redes_ui[i].rssi > -78 ? 2 : 1;
+        snprintf(info, sizeof info, "%s%s", s_redes_ui[i].protegida ? "" : "aberta  ",
+                 barras == 4 ? "||||" : barras == 3 ? "|||" : barras == 2 ? "||" : "|");
+        lv_obj_t *s = rotulo(b, &gb_font_24, COR_DESTAQUE, info);
+        lv_obj_align(s, LV_ALIGN_RIGHT_MID, -18, 0);
+    }
+}
+
+static void wifi_procurar_cb(lv_event_t *e)
+{
+    (void)e;
+    if (wifi_procurar()) {
+        s_lista_pendente = true;
+        lv_obj_clean(s_wf_lista);
+        rotulo(s_wf_lista, &gb_font_24, COR_FRACO, "A procurar redes…");
+    }
+}
+
+static void wifi_esquecer_cb(lv_event_t *e) { (void)e; wifi_esquecer(); }
+
+static void wifi_ver_lista(lv_event_t *e)
+{
+    (void)e;
+    ir_para(s_wifi_tela, true);
+    wifi_procurar_cb(NULL);
+}
+
+static void ota_verificar_cb(lv_event_t *e) { (void)e; ota_verificar_agora(); }
+
+static void criar_wifi(void)
+{
+    s_wifi_tela = tela_nova();
+    botao_voltar(s_wifi_tela, voltar_config);
+    lv_obj_t *tit = rotulo(s_wifi_tela, &gb_font_34, COR_TEXTO, "Wi-Fi");
+    lv_obj_align(tit, LV_ALIGN_TOP_MID, 0, 14);
+    lv_obj_t *pr = botao(s_wifi_tela, &gb_font_24, "Procurar", 150, 52, wifi_procurar_cb);
+    lv_obj_align(pr, LV_ALIGN_TOP_RIGHT, -16, 10);
+    lv_obj_t *esq = botao(s_wifi_tela, &gb_font_18, "Esquecer", 110, 52, wifi_esquecer_cb);
+    lv_obj_align(esq, LV_ALIGN_TOP_RIGHT, -176, 10);
+
+    s_wf_estado = rotulo(s_wifi_tela, &gb_font_18, COR_FRACO, "");
+    lv_obj_align(s_wf_estado, LV_ALIGN_TOP_LEFT, 20, 74);
+
+    s_wf_lista = lv_obj_create(s_wifi_tela);
+    lv_obj_remove_style_all(s_wf_lista);
+    lv_obj_set_size(s_wf_lista, 768, 370);
+    lv_obj_align(s_wf_lista, LV_ALIGN_BOTTOM_MID, 0, -6);
+    lv_obj_set_flex_flow(s_wf_lista, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(s_wf_lista, 8, 0);
+    lv_obj_set_style_pad_left(s_wf_lista, 14, 0);
+    lv_obj_set_scroll_dir(s_wf_lista, LV_DIR_VER);
+
+    // tela da palavra-passe (teclado no ecrã)
+    s_senha_tela = tela_nova();
+    botao_voltar(s_senha_tela, voltar_wifi);
+    s_senha_tit = rotulo(s_senha_tela, &gb_font_24, COR_TEXTO, "");
+    lv_obj_align(s_senha_tit, LV_ALIGN_TOP_LEFT, 186, 22);
+    s_senha_ta = lv_textarea_create(s_senha_tela);
+    lv_textarea_set_one_line(s_senha_ta, true);
+    lv_textarea_set_password_mode(s_senha_ta, true);
+    lv_textarea_set_max_length(s_senha_ta, 63);
+    lv_obj_set_size(s_senha_ta, 560, 56);
+    lv_obj_align(s_senha_ta, LV_ALIGN_TOP_LEFT, 16, 76);
+    lv_obj_set_style_text_font(s_senha_ta, &gb_font_24, 0);
+    lv_obj_set_style_bg_color(s_senha_ta, COR_CARTAO, 0);
+    lv_obj_set_style_text_color(s_senha_ta, COR_TEXTO, 0);
+    lv_obj_set_style_border_color(s_senha_ta, COR_DESTAQUE, 0);
+    lv_obj_t *ver = botao(s_senha_tela, &gb_font_18, "Mostrar", 90, 56, senha_ver);
+    lv_obj_align(ver, LV_ALIGN_TOP_LEFT, 586, 76);
+    lv_obj_t *ok = botao(s_senha_tela, &gb_font_24, "Ligar", 92, 56, senha_ok);
+    lv_obj_set_style_bg_color(ok, COR_DESTAQUE, 0);
+    lv_obj_align(ok, LV_ALIGN_TOP_RIGHT, -16, 76);
+    lv_obj_t *kb = lv_keyboard_create(s_senha_tela);
+    lv_obj_set_size(kb, 800, 330);
+    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_text_font(kb, &lv_font_montserrat_20, 0);
+    lv_keyboard_set_textarea(kb, s_senha_ta);
+    lv_obj_add_event_cb(kb, senha_ok, LV_EVENT_READY, NULL);
 }
 
 static void criar_config(void)
 {
     s_config = tela_nova();
-
-    // barra de cima: voltar + título
-    lv_obj_t *v = lv_btn_create(s_config);
-    lv_obj_remove_style_all(v);
-    lv_obj_set_size(v, 150, 52);
-    lv_obj_align(v, LV_ALIGN_TOP_LEFT, 16, 10);
-    lv_obj_set_style_bg_color(v, COR_CARTAO, 0);
-    lv_obj_set_style_bg_opa(v, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(v, COR_DESTAQUE, LV_STATE_PRESSED);
-    lv_obj_set_style_radius(v, 12, 0);
-    lv_obj_set_ext_click_area(v, 10);
-    lv_obj_add_event_cb(v, voltar, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *vs = rotulo(v, &lv_font_montserrat_20, COR_TEXTO, LV_SYMBOL_LEFT);
-    lv_obj_align(vs, LV_ALIGN_LEFT_MID, 14, 0);
-    lv_obj_t *vt = rotulo(v, &gb_font_24, COR_TEXTO, "Voltar");
-    lv_obj_align(vt, LV_ALIGN_LEFT_MID, 44, 0);
-
+    botao_voltar(s_config, voltar_painel);
     lv_obj_t *tit = rotulo(s_config, &gb_font_34, COR_TEXTO, "Configurações");
     lv_obj_align(tit, LV_ALIGN_TOP_MID, 60, 14);
 
-    // 1) limite do camião
-    lv_obj_t *c1 = cartao(s_config, 16, 76, 768, 100);
-    lv_obj_t *t1 = rotulo(c1, &gb_font_24, COR_TEXTO, "Limite do caminhão");
-    lv_obj_align(t1, LV_ALIGN_LEFT_MID, 0, -14);
-    lv_obj_t *d1 = rotulo(c1, &gb_font_18, COR_FRACO, "Aviso e contagem acima deste valor");
-    lv_obj_align(d1, LV_ALIGN_LEFT_MID, 0, 18);
-    lv_obj_t *mais = botao(c1, LV_SYMBOL_PLUS, 72, 64, lim_mais);
-    lv_obj_align(mais, LV_ALIGN_RIGHT_MID, 0, 0);
-    s_cfg_lim = rotulo(c1, &gb_font_34, COR_DESTAQUE, "");
-    lv_obj_set_width(s_cfg_lim, 150);
-    lv_obj_set_style_text_align(s_cfg_lim, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(s_cfg_lim, LV_ALIGN_RIGHT_MID, -82, 0);
-    lv_obj_t *menos = botao(c1, LV_SYMBOL_MINUS, 72, 64, lim_menos);
-    lv_obj_align(menos, LV_ALIGN_RIGHT_MID, -242, 0);
+    // lista que rola para cima e para baixo
+    lv_obj_t *lista = lv_obj_create(s_config);
+    lv_obj_remove_style_all(lista);
+    lv_obj_set_size(lista, 784, 408);
+    lv_obj_align(lista, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_flex_flow(lista, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(lista, 10, 0);
+    lv_obj_set_style_pad_left(lista, 12, 0);
+    lv_obj_set_style_pad_bottom(lista, 14, 0);
+    lv_obj_set_scroll_dir(lista, LV_DIR_VER);
+
+    // 1) limite
+    lv_obj_t *c1 = linha(lista, 92, "Limite do caminhão", "Aviso acima deste valor");
+    s_cfg_lim = menos_mais(c1, lim_menos, lim_mais);
     atualizar_lim();
 
-    // 2) brilho
-    lv_obj_t *c2 = cartao(s_config, 16, 188, 768, 100);
-    lv_obj_t *t2 = rotulo(c2, &gb_font_24, COR_TEXTO, "Brilho da tela");
-    lv_obj_align(t2, LV_ALIGN_LEFT_MID, 0, 0);
-    lv_obj_t *sl = lv_slider_create(c2);
+    // 2) contagem
+    lv_obj_t *c2 = linha(lista, 92, "Contagem do aviso", "Tempo para voltar abaixo do limite");
+    s_cfg_cont = menos_mais(c2, cont_menos, cont_mais);
+    atualizar_cont();
+
+    // 3) brilho
+    lv_obj_t *c3 = linha(lista, 80, "Brilho da tela", NULL);
+    lv_obj_t *sl = lv_slider_create(c3);
     lv_obj_set_size(sl, 330, 20);
     lv_obj_align(sl, LV_ALIGN_RIGHT_MID, -100, 0);
     lv_slider_set_range(sl, 10, 100);
@@ -305,25 +481,23 @@ static void criar_config(void)
     lv_obj_set_style_pad_all(sl, 8, LV_PART_KNOB);
     lv_obj_add_event_cb(sl, bri_muda, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(sl, bri_muda, LV_EVENT_RELEASED, NULL);
-    s_cfg_bri = rotulo(c2, &gb_font_24, COR_DESTAQUE, "");
+    s_cfg_bri = rotulo(c3, &gb_font_24, COR_DESTAQUE, "");
     lv_obj_align(s_cfg_bri, LV_ALIGN_RIGHT_MID, 0, 0);
     char b[8];
     snprintf(b, sizeof b, "%d%%", g_cfg.brilho);
     lv_label_set_text(s_cfg_bri, b);
 
-    // 3) fuso horário
-    lv_obj_t *c3 = cartao(s_config, 16, 300, 768, 110);
-    lv_obj_t *t3 = rotulo(c3, &gb_font_24, COR_TEXTO, "Fuso horário");
-    lv_obj_align(t3, LV_ALIGN_TOP_LEFT, 0, 0);
-    lv_obj_t *d3 = rotulo(c3, &gb_font_18, COR_FRACO, "Horário de verão automático");
-    lv_obj_align(d3, LV_ALIGN_BOTTOM_LEFT, 0, 0);
-    static const char *fusos[] = {"Portugal / UK", "Europa Central", "Europa Leste", ""};
-    lv_obj_t *bm = lv_btnmatrix_create(c3);
+    // 4) fuso
+    lv_obj_t *c4 = linha(lista, 160, "Fuso horário", NULL);
+    lv_obj_t *t4 = lv_obj_get_child(c4, 0);
+    lv_obj_align(t4, LV_ALIGN_TOP_LEFT, 0, 0);
+    static const char *fusos[] = {"Portugal / UK", "Europa Central", "\n", "Europa Leste", "Brasil", ""};
+    lv_obj_t *bm = lv_btnmatrix_create(c4);
     lv_btnmatrix_set_map(bm, fusos);
     lv_btnmatrix_set_btn_ctrl_all(bm, LV_BTNMATRIX_CTRL_CHECKABLE);
     lv_btnmatrix_set_one_checked(bm, true);
     lv_btnmatrix_set_btn_ctrl(bm, g_cfg.fuso, LV_BTNMATRIX_CTRL_CHECKED);
-    lv_obj_set_size(bm, 470, 70);
+    lv_obj_set_size(bm, 470, 124);
     lv_obj_align(bm, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_set_style_bg_opa(bm, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(bm, 0, 0);
@@ -337,12 +511,136 @@ static void criar_config(void)
     lv_obj_set_style_radius(bm, 12, LV_PART_ITEMS);
     lv_obj_set_style_border_width(bm, 0, LV_PART_ITEMS);
     lv_obj_add_event_cb(bm, fuso_muda, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_t *d4 = rotulo(c4, &gb_font_18, COR_FRACO, "Europa: horário de verão\nautomático");
+    lv_obj_align(d4, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
-    // 4) sobre
+    // 5) Wi-Fi
+    lv_obj_t *c5 = linha(lista, 92, "Wi-Fi", " ");
+    s_cfg_wifi = lv_obj_get_child(c5, 1);
+    lv_obj_t *bw = botao(c5, &gb_font_24, "Redes", 150, 60, wifi_ver_lista);
+    lv_obj_align(bw, LV_ALIGN_RIGHT_MID, 0, 0);
+
+    // 6) atualizações
+    lv_obj_t *c6 = linha(lista, 92, "Atualização automática", " ");
+    s_cfg_ota = lv_obj_get_child(c6, 1);
+    lv_obj_t *bo = botao(c6, &gb_font_24, "Procurar", 150, 60, ota_verificar_cb);
+    lv_obj_align(bo, LV_ALIGN_RIGHT_MID, 0, 0);
+
+    // sobre
     char sobre[96];
     snprintf(sobre, sizeof sobre, "GuardBox %s  •  Luiz Alberto Cardoso", s_versao);
-    lv_obj_t *so = rotulo(s_config, &gb_font_18, COR_FRACO, sobre);
-    lv_obj_align(so, LV_ALIGN_BOTTOM_MID, 0, -22);
+    lv_obj_t *so = rotulo(lista, &gb_font_18, COR_FRACO, sobre);
+    (void)so;
+
+    criar_wifi();
+}
+
+// ---------------------------------------------------------------- avisos de atualização
+static lv_obj_t *s_ota_caixa, *s_ota_txt, *s_ota_barra, *s_ota_sim, *s_ota_nao;
+static bool s_ota_mostrado = false;
+
+static void ota_sim(lv_event_t *e) { (void)e; ota_aceitar(); }
+static void ota_nao(lv_event_t *e) { (void)e; ota_recusar(); lv_obj_add_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN); }
+
+static void criar_caixa_ota(void)
+{
+    s_ota_caixa = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_ota_caixa);
+    lv_obj_set_size(s_ota_caixa, 560, 250);
+    lv_obj_center(s_ota_caixa);
+    lv_obj_set_style_bg_color(s_ota_caixa, COR_CARTAO, 0);
+    lv_obj_set_style_bg_opa(s_ota_caixa, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_ota_caixa, COR_DESTAQUE, 0);
+    lv_obj_set_style_border_width(s_ota_caixa, 3, 0);
+    lv_obj_set_style_radius(s_ota_caixa, 18, 0);
+    lv_obj_set_style_pad_all(s_ota_caixa, 20, 0);
+    lv_obj_clear_flag(s_ota_caixa, LV_OBJ_FLAG_SCROLLABLE);
+    s_ota_txt = rotulo(s_ota_caixa, &gb_font_24, COR_TEXTO, "");
+    lv_obj_set_width(s_ota_txt, 510);
+    lv_obj_set_style_text_align(s_ota_txt, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(s_ota_txt, LV_LABEL_LONG_WRAP);
+    lv_obj_align(s_ota_txt, LV_ALIGN_TOP_MID, 0, 6);
+    s_ota_barra = lv_bar_create(s_ota_caixa);
+    lv_obj_set_size(s_ota_barra, 480, 22);
+    lv_obj_align(s_ota_barra, LV_ALIGN_BOTTOM_MID, 0, -20);
+    lv_bar_set_range(s_ota_barra, 0, 100);
+    lv_obj_set_style_bg_color(s_ota_barra, lv_color_hex(0x2A323B), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_ota_barra, COR_DESTAQUE, LV_PART_INDICATOR);
+    s_ota_sim = botao(s_ota_caixa, &gb_font_24, "Atualizar", 220, 64, ota_sim);
+    lv_obj_set_style_bg_color(s_ota_sim, COR_DESTAQUE, 0);
+    lv_obj_align(s_ota_sim, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    s_ota_nao = botao(s_ota_caixa, &gb_font_24, "Agora não", 220, 64, ota_nao);
+    lv_obj_align(s_ota_nao, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_add_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void atualizar_estados(lv_timer_t *t)
+{
+    (void)t;
+    char b[96];
+    // Wi-Fi
+    wifi_estado_t w = wifi_estado();
+    const char *ssid = wifi_ssid();
+    switch (w) {
+        case WIFI_LIGADO:    snprintf(b, sizeof b, "Ligado a \"%s\"", ssid); break;
+        case WIFI_A_LIGAR:   snprintf(b, sizeof b, "A ligar a \"%s\"…", ssid); break;
+        case WIFI_FALHOU:    snprintf(b, sizeof b, "Sem ligação a \"%s\" (tenta de novo)", ssid); break;
+        case WIFI_ERRO_CHIP: snprintf(b, sizeof b, "Chip Wi-Fi não responde"); break;
+        default:             snprintf(b, sizeof b, "Nenhuma rede escolhida"); break;
+    }
+    lv_label_set_text(s_cfg_wifi, b);
+    lv_label_set_text(s_wf_estado, b);
+    if (s_lista_pendente && !wifi_a_procurar()) {
+        s_lista_pendente = false;
+        encher_lista();
+    }
+
+    // atualizações
+    ota_estado_t o = ota_estado();
+    switch (o) {
+        case OTA_A_VERIFICAR:   snprintf(b, sizeof b, "A procurar versão nova…"); break;
+        case OTA_EM_DIA:        snprintf(b, sizeof b, "Versão %s é a mais recente", s_versao); break;
+        case OTA_DISPONIVEL:    snprintf(b, sizeof b, "Versão nova: %s", ota_versao_nova()); break;
+        case OTA_A_DESCARREGAR: snprintf(b, sizeof b, "A instalar… %d%%", ota_progresso()); break;
+        case OTA_ERRO:          snprintf(b, sizeof b, "%s", ota_erro()); break;
+        default:                snprintf(b, sizeof b, w == WIFI_LIGADO ? "Versão %s" : "Precisa de Wi-Fi (versão %s)", s_versao); break;
+    }
+    lv_label_set_text(s_cfg_ota, b);
+
+    // caixa de autorização: só com o camião parado
+    gps_data_t g;
+    gps_get(&g);
+    bool parado = !g.valid || g.speed_kmh < 5;
+    if (o == OTA_DISPONIVEL && parado) {
+        if (!s_ota_mostrado || lv_obj_has_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN)) {
+            if (!s_ota_mostrado) {
+                snprintf(b, sizeof b, "Há uma versão nova do GuardBox: %s\nInstalar agora?", ota_versao_nova());
+                lv_label_set_text(s_ota_txt, b);
+                lv_obj_clear_flag(s_ota_sim, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_clear_flag(s_ota_nao, LV_OBJ_FLAG_HIDDEN);
+                lv_label_set_text(lv_obj_get_child(s_ota_nao, 0), "Agora não");
+                lv_obj_add_flag(s_ota_barra, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_clear_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN);
+                s_ota_mostrado = true;
+            }
+        }
+    } else if (o == OTA_A_DESCARREGAR) {
+        snprintf(b, sizeof b, "A instalar a versão %s…\nNão desligue o GuardBox", ota_versao_nova());
+        lv_label_set_text(s_ota_txt, b);
+        lv_obj_add_flag(s_ota_sim, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_ota_nao, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_ota_barra, LV_OBJ_FLAG_HIDDEN);
+        lv_bar_set_value(s_ota_barra, ota_progresso(), LV_ANIM_OFF);
+        lv_obj_clear_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN);
+    } else if (o == OTA_ERRO && !lv_obj_has_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN)) {
+        snprintf(b, sizeof b, "A atualização falhou\n%s", ota_erro());
+        lv_label_set_text(s_ota_txt, b);
+        lv_obj_add_flag(s_ota_barra, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_ota_sim, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_ota_nao, LV_OBJ_FLAG_HIDDEN);
+        lv_label_set_text(lv_obj_get_child(s_ota_nao, 0), "Fechar");
+    }
+    if (o != OTA_DISPONIVEL && o != OTA_A_DESCARREGAR) s_ota_mostrado = false;
 }
 
 static void criar_painel(void)
@@ -566,5 +864,7 @@ void ui_start(const char *versao)
     aplicar_brilho();
     criar_painel();
     criar_config();
+    criar_caixa_ota();
+    lv_timer_create(atualizar_estados, 300, NULL);
     criar_abertura();
 }

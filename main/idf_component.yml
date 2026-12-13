@@ -3,3 +3,6 @@ dependencies:
   idf: ">=5.5.0"
   lvgl/lvgl: "~8.3.11"
   espressif/esp_lcd_touch_gt911: "~1.1.3"
+  # Wi-Fi pelo ESP32-C6 (as mesmas versões do firmware de fábrica da Guition)
+  espressif/esp_wifi_remote: "*"
+  espressif/esp_hosted: "2.11.*"
