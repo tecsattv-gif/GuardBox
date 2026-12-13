@@ -1,5 +1,5 @@
 // GuardBox - SpeedGuard + TacoGuard na placa Guition JC4880P443 (ESP32-P4 + C6)
-// Versão 0.2.0: tela ligada (ST7701S por MIPI-DSI + toque GT911), tela de abertura
+// Som, cartão SD, TacoGuard e SpeedGuard (0.5.0); tela ST7701S por MIPI-DSI + toque GT911;
 // e painel com a velocidade do GPS (u-blox M10 no conector INPUT).
 #include <stdio.h>
 

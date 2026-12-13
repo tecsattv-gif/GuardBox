@@ -721,7 +721,7 @@ void radar_iniciar(void)
     s_mx = xSemaphoreCreateMutex();
     carregar_pend();
     xTaskCreate(tarefa_alertas, "radar", 6144, NULL, 5, NULL);
-    xTaskCreate(tarefa_rede, "radar_net", 10240, NULL, 3, NULL);
+    xTaskCreate(tarefa_rede, "radar_net", 16384, NULL, 3, NULL);
 }
 
 void radar_alerta(radar_alerta_t *out) { *out = s_alerta; }

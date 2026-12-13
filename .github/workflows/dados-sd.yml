@@ -1,0 +1,46 @@
+name: Base para o cartão SD
+
+# Junta a base de radares e parks do SpeedGuard (ramo "data") num ZIP para
+# copiar para o cartão microSD do GuardBox. Corre toda segunda-feira e à mão.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: write
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Base do SpeedGuard
+        uses: actions/checkout@v4
+        with:
+          repository: tecsattv-gif/SpeedGuard
+          ref: data
+          path: base
+
+      - name: Montar o ZIP (pasta sg/ na raiz do cartão)
+        run: |
+          mkdir -p cartao/sg cartao/gb
+          cp -r base/radars base/parks base/meta.json cartao/sg/
+          cat > cartao/LEIA-ME.txt <<'TXT'
+          GuardBox - cartão microSD (FAT32)
+          1. Copie as pastas "sg" e "gb" para a raiz do cartão.
+          2. Copie também a pasta "GuardBox_vozes" (criada no PC por tools/gerar_vozes.bat)
+             para a raiz do cartão. Sem ela os avisos tocam só o bipe.
+          A base de radares e parks é a mesma do app SpeedGuard.
+          TXT
+          cd cartao && zip -qr ../guardbox-cartao-sd.zip . && cd ..
+          ls -la guardbox-cartao-sd.zip
+
+      - name: Publicar (release "dados-sd")
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: dados-sd
+          name: Base para o cartão SD
+          make_latest: false
+          prerelease: true
+          body: "Base de radares e parks do SpeedGuard para o cartão microSD do GuardBox. Descompacte na raiz do cartão (FAT32)."
+          files: guardbox-cartao-sd.zip

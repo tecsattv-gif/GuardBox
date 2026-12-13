@@ -101,6 +101,15 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.5.0** – **o GuardBox completo: som, cartão SD, TacoGuard e SpeedGuard.**
+  - **Som** pelo alto-falante da placa (codec ES8311 + amplificador): o bipe do TacoGuard/SpeedGuard e as **vozes gravadas** do cartão SD. Nas Configurações: **Avisos** Voz / Bipe / Mudo, **Voz** Feminina / Masculina, **Volume** com botão Testar.
+  - **Velocidade excedida com som**: voz/bipe no início da contagem, "faltam vinte segundos", bipe intermitente nos últimos 20 s, "tempo excedido" no fim (conta como infração no TacoGuard).
+  - **Cartão microSD**: base de radares e parks, vozes e os seus parks.
+  - **TacoGuard** (cartão no painel → tela TacoGuard): Iniciar / Encerrar / Reabrir jornada (com confirmação); condução automática pelo GPS; ao parar entra logo em **martelo** e aparece o cartão **Pausa / Martelo / Carga**; pausa de 45 min (ou 15 + 30) recomeça as 4h30; **quanto ainda pode conduzir** (o menor entre 4h30, limite do dia 9 h/10 h e fim da amplitude 13 h/15 h); km do dia; semana (56 h) e duas semanas (90 h); infrações; últimas jornadas. Avisos falados: 15 min antes da pausa, hora da pausa, condução diária excedida, 30 min para o fim da amplitude, pausa completa. A andar com a jornada fechada pergunta se quer iniciar (nunca abre sozinha). Se a placa desligar (ignição), o tempo desligado conta como a atividade em que estava (condução passa a pausa).
+  - **SpeedGuard** (cartão no painel → tela SpeedGuard): avisos de radar a 1000/800/500/400/300/100 m, só na via e no sentido em que vai, com o tipo e o limite falados no 1.º aviso e faixa no topo da tela com a distância e a placa do limite; radares fixos, de semáforo e de velocidade média da base do SpeedGuard; radares móveis e avisos (Polícia, Acidente, Fila, Obra, Perigo) da comunidade (o mesmo Firebase do app).
+  - **Reportar** radar fixo, móvel, velocidade média ou semáforo (com o limite já pronto, 50–130) e avisos — partilhados com o app SpeedGuard quando houver Wi-Fi (ficam guardados até lá). Radar móvel com mais de 48 h: "Ainda está lá?" Sim / Não.
+  - **Parks**: lista dos parks à frente, no seu sentido, com a distância; **+ Adicionar park aqui** (nome, Park/Posto/Área, duche/seguro/restaurante), guardado no cartão e partilhado com o app.
+  - Tela **Base**: quantos radares/avisos/parks estão carregados, reportes à espera de Wi-Fi e a pasta das vozes.
 - **v0.4.2** – **procura de Wi-Fi mais robusta.** A 1.ª procura usa a configuração do próprio ESP32-C6 (evita diferenças entre o ESP-Hosted 2.11 do P4 e o programa v2.3.2 que vem no C6); se não vir nenhuma rede, repete sozinha em modo ativo (todos os canais, redes ocultas incluídas) e depois em modo passivo. País definido para Portugal (canais 1–13). Se mesmo assim der 0 redes, o ecrã avisa: o C6 só vê redes de **2,4 GHz** — o hotspot do celular tem de estar em 2,4 GHz.
 - **v0.4.1** – diagnóstico do Wi-Fi no próprio ecrã (linha amarela na tela Wi-Fi): versão do programa do ESP32-C6, erros do arranque do Wi-Fi e resultado da última procura de redes.
 - **v0.4.0** – **Wi-Fi e atualização automática.** Menu de configurações com lista que rola: limite do caminhão, **contagem do aviso** (10 s a 5 min), brilho, **fuso horário** (Portugal/UK, Europa Central, Europa Leste, **Brasil** UTC−3 sem horário de verão), **Wi-Fi** (procura redes, teclado no ecrã para a palavra-passe, guarda a rede e volta a ligar sozinho) e **atualização automática**: com Wi-Fi, vê a última versão publicada em Releases do GitHub ao ligar e de 6 em 6 h; se for mais nova, pergunta no ecrã (só com o camião parado) e só instala depois de tocar em **Atualizar**. Se a versão nova não arrancar, o GuardBox volta sozinho à anterior (rollback). Wi-Fi pelo ESP32-C6 com ESP-Hosted 2.11 por SDIO (o C6 da placa traz o programa ESP-Hosted v2.3.2).
@@ -117,12 +126,22 @@ Tela deitada (800×480):
 - **v0.2.1** – compilado para o chip ESP32-P4 **revisão v3.x** (a placa recebida é v3.2; a 0.2.0 só arrancava em chips v0.x/v1.x); ESP-IDF 5.5.2.
   - Código da tela baseado em [ultramcu/guition-jc4880p4-bsp](https://github.com/ultramcu/guition-jc4880p4-bsp) (licença MIT, ver `main/LICENSE-board_p4.txt`).
 
+## Cartão microSD
+
+- Formatar em **FAT32**.
+- Descarregar **guardbox-cartao-sd.zip** em Releases (versão "Base para o cartão SD", atualizada toda segunda-feira) e descompactar na **raiz** do cartão: fica a pasta `sg/` com a base de radares e parks do SpeedGuard.
+- Copiar também a pasta **GuardBox_vozes** (criada no PC com `tools/gerar_vozes.bat`) para a raiz do cartão. Sem ela os avisos tocam só o bipe.
+- Sem cartão, o GuardBox descarrega pela internet (Wi-Fi) só os pedaços da base perto de onde está; com cartão guarda-os lá.
+- Os seus parks ficam em `gb/meus_parks.txt`.
+
 ## Próximas etapas
 
 1. ~~Tela (LVGL) com a velocidade grande e os satélites~~ (feito na 0.2.0)
-2. TacoGuard: martelo ao parar, 4h30, 9/10 h, amplitude 13/15 h, aviso de 90 km/h com bipe
-3. SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m
-4. Sincronização com Firebase e com o celular (Wi-Fi / Bluetooth)
+2. ~~TacoGuard: martelo ao parar, 4h30, 9/10 h, amplitude 13/15 h, aviso de 90 km/h com bipe~~ (feito na 0.5.0)
+3. ~~SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m~~ (feito na 0.5.0)
+4. ~~Sincronização com o Firebase do SpeedGuard (reportes, avisos e parks)~~ (feito na 0.5.0; precisa do Wi-Fi a funcionar)
+5. Wi-Fi do ESP32-C6 (a procura não vê redes; ver v0.4.2)
+6. Ponte Bluetooth com o tacógrafo VDO (ESP32-WROOM-32D) e ligação ao celular
 
 ## Reportar radares e avisos pela placa
 
