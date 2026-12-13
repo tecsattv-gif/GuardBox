@@ -8,4 +8,4 @@ idf_component_register(
 )
 # avisos de fontes geradas e do código da placa não devem parar a compilação
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-variable -Wno-unused-function -Wno-comment
-    -Wno-error=deprecated-declarations -Wno-cast-function-type)
+    -Wno-error=deprecated-declarations -Wno-cast-function-type -Wno-stringop-truncation)
