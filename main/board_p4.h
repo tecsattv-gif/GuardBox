@@ -160,6 +160,10 @@ esp_lcd_touch_handle_t board_p4_get_touch_handle(void);
  */
 bool board_p4_touch_read(int *x, int *y, bool *pressed);
 
+/** @brief Shared I2C bus (touch + ES8311 audio codec), NULL before touch init. */
+#include "driver/i2c_master.h"
+i2c_master_bus_handle_t board_p4_i2c_bus(void);
+
 #ifdef __cplusplus
 }
 #endif

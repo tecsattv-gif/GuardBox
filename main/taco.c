@@ -1,0 +1,457 @@
+// GuardBox - TacoGuard (motor de regras), como o app TacoGuard:
+// - a jornada abre-se à mão (o GuardBox não abre sozinho);
+// - a andar = condução; ao parar entra logo em martelo (como o tacógrafo),
+//   o motorista muda para pausa ou carga no cartão do ecrã;
+// - pausa de 45 min (ou 15 + 30) recomeça as 4h30;
+// - limite diário 9 h (10 h duas vezes por semana);
+// - amplitude 13 h (15 h com descanso reduzido, três vezes entre descansos semanais);
+// - 56 h por semana e 90 h em duas semanas.
+// Tudo fica na NVS; se a placa desligar (ignição), o tempo desligado conta
+// como a atividade em que estava (condução passa a pausa).
+#include "taco.h"
+
+#include <math.h>
+#include <string.h>
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#include "nvs.h"
+
+#include "audio.h"
+#include "config.h"
+#include "gps.h"
+
+static const char *TAG = "taco";
+
+#define H(x) ((int32_t)((x) * 3600))
+#define MIN(x) ((int32_t)((x) * 60))
+#define MAX_HIST 28
+#define MAGIC 0x54414331u   // "TAC1"
+
+typedef struct {
+    uint32_t magic;
+    uint8_t aberta, atividade, split15, ext_usadas, red_usados, avisos;
+    uint8_t _r[2];
+    int64_t inicio, fim_anterior, ultimo_t, inicio_ativ;
+    int32_t cond_dia, trab_dia, pausa_dia, cond_cont;
+    int32_t semana;
+    float km_dia;
+    int16_t infr_vel, infr_cont, infr_dia, _r2;
+} estado_t;
+
+static estado_t s;
+static taco_dia_t s_hist[MAX_HIST];
+static int s_nhist = 0;
+static SemaphoreHandle_t s_mx;
+
+// detecção de movimento
+static int s_andando_s = 0, s_parado_s = 0;
+static bool s_parado = true;
+static int64_t s_parado_desde = 0;
+static bool s_pede_inicio = false;
+static bool s_tem_hora = false;
+static int64_t s_base_utc = 0, s_base_us = 0;
+static bool s_falou_parado = false;
+static bool s_reset_neste_seg = false;
+
+// avisos (bits de s.avisos): já falados nesta jornada/troço
+enum { AV_PAUSA15 = 1, AV_PAUSA = 2, AV_DIA = 4, AV_AMP = 8 };
+
+// ------------------------------------------------------------------ NVS
+static void guardar(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("taco", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_blob(h, "estado", &s, sizeof s);
+    nvs_set_blob(h, "hist", s_hist, sizeof(taco_dia_t) * s_nhist);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static void carregar(void)
+{
+    memset(&s, 0, sizeof s);
+    s.magic = MAGIC;
+    nvs_handle_t h;
+    if (nvs_open("taco", NVS_READONLY, &h) != ESP_OK) return;
+    size_t n = sizeof s;
+    estado_t t;
+    if (nvs_get_blob(h, "estado", &t, &n) == ESP_OK && n == sizeof t && t.magic == MAGIC) s = t;
+    n = sizeof s_hist;
+    if (nvs_get_blob(h, "hist", s_hist, &n) == ESP_OK) s_nhist = n / sizeof(taco_dia_t);
+    nvs_close(h);
+    ESP_LOGI(TAG, "jornada %s, %d dias no historico", s.aberta ? "aberta" : "fechada", s_nhist);
+}
+
+// ------------------------------------------------------------------ regras
+static int32_t semana_de(int64_t utc)   // semana que começa à segunda-feira 00:00 (hora local)
+{
+    int64_t dias = config_hora_local(utc) / 86400;
+    return (int32_t)((dias + 3) / 7);   // 1970-01-01 foi quinta-feira
+}
+
+static void verificar_semana(int64_t agora)
+{
+    int32_t w = semana_de(agora);
+    if (w != s.semana) {
+        s.semana = w;
+        s.ext_usadas = 0;
+        // descansos reduzidos: três entre descansos semanais (aproximação: por semana)
+        s.red_usados = 0;
+    }
+}
+
+static void pausa_valida(void)
+{
+    s.cond_cont = 0;
+    s.split15 = 0;
+    s.avisos &= ~(AV_PAUSA15 | AV_PAUSA);
+}
+
+// fim de um troço de pausa: 15 min ou mais conta como a 1.ª parte da pausa repartida
+static void fim_segmento(int64_t agora)
+{
+    if (s.atividade == TACO_PAUSA) {
+        int32_t seg = (int32_t)(agora - s.inicio_ativ);
+        if (!s_reset_neste_seg && seg >= MIN(15)) s.split15 = 1;
+    }
+    s_reset_neste_seg = false;
+}
+
+static void mudar(taco_ativ_t a, int64_t agora)
+{
+    if (s.atividade == a) return;
+    fim_segmento(agora);
+    s.atividade = a;
+    s.inicio_ativ = agora;
+    ESP_LOGI(TAG, "atividade -> %d", a);
+}
+
+static int32_t lim_dia(void)
+{
+    return (s.ext_usadas < 2 || s.cond_dia > H(9)) ? H(10) : H(9);
+}
+
+static void contar(int64_t dt, int64_t agora, float v_kmh)
+{
+    if (dt <= 0) return;
+    switch (s.atividade) {
+        case TACO_CONDUCAO:
+            s.cond_dia += dt;
+            s.cond_cont += dt;
+            s.km_dia += v_kmh * dt / 3600.0f;
+            break;
+        case TACO_MARTELO:
+        case TACO_CARGA:
+            s.trab_dia += dt;
+            break;
+        case TACO_PAUSA: {
+            s.pausa_dia += dt;
+            int32_t seg = (int32_t)(agora - s.inicio_ativ);
+            if (!s_reset_neste_seg && s.cond_cont > 0 &&
+                (seg >= MIN(45) || (s.split15 && seg >= MIN(30)))) {
+                pausa_valida();
+                s_reset_neste_seg = true;
+                audio_falar1("pausa_completa");
+            }
+            break;
+        }
+        default: break;
+    }
+}
+
+static void avisos(int64_t agora)
+{
+    if (!s.aberta) return;
+    if (s.atividade == TACO_CONDUCAO) {
+        if (s.cond_cont >= H(4.25) && !(s.avisos & AV_PAUSA15)) {
+            s.avisos |= AV_PAUSA15;
+            audio_falar1("pausa_em_15_minutos");
+        }
+        if (s.cond_cont >= H(4.5) && !(s.avisos & AV_PAUSA)) {
+            s.avisos |= AV_PAUSA;
+            s.infr_cont++;
+            audio_falar1("pausa_agora");
+        }
+        if (s.cond_dia >= lim_dia() && !(s.avisos & AV_DIA)) {
+            s.avisos |= AV_DIA;
+            s.infr_dia++;
+            audio_falar1("conducao_excedida");
+        }
+    }
+    int64_t fim = s.inicio + (s.red_usados < 3 ? H(15) : H(13));
+    if (agora >= fim - MIN(30) && agora < fim && !(s.avisos & AV_AMP)) {
+        s.avisos |= AV_AMP;
+        audio_falar1("fim_jornada_30_minutos");
+    }
+}
+
+// hora atual: GPS (se tiver data) ou a última hora do GPS + relógio interno
+static int64_t hora_atual(const gps_data_t *g)
+{
+    int64_t us = esp_timer_get_time();
+    int64_t u = (g->valid && (us - g->last_update_us) < 3000000) ? gps_utc(g) : 0;
+    if (u > 0) {
+        s_base_utc = u;
+        s_base_us = g->last_update_us;
+        return u;
+    }
+    if (s_base_utc) return s_base_utc + (us - s_base_us) / 1000000;
+    return 0;
+}
+
+static void tarefa(void *arg)
+{
+    (void)arg;
+    int ciclos = 0;
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        gps_data_t g;
+        gps_get(&g);
+        int64_t us = esp_timer_get_time();
+        bool fresco = g.valid && (us - g.last_update_us) < 3000000;
+        float v = fresco ? g.speed_kmh : 0;
+
+        // movimento com histerese (o GPS parado "anda" 1-2 km/h)
+        if (v >= 6) { s_andando_s++; s_parado_s = 0; }
+        else if (v < 3) { s_parado_s++; s_andando_s = 0; }
+
+        xSemaphoreTake(s_mx, portMAX_DELAY);
+        int64_t agora = hora_atual(&g);
+        if (agora == 0) { xSemaphoreGive(s_mx); continue; }
+
+        if (!s_tem_hora) {
+            s_tem_hora = true;
+            // a placa esteve desligada: o tempo desligado conta como a atividade
+            // em que estava (condução vira pausa: com a ignição desligada não há condução)
+            if (s.aberta && s.ultimo_t > 0 && agora > s.ultimo_t) {
+                int64_t gap = agora - s.ultimo_t;
+                if (gap > 20) {
+                    if (s.atividade == TACO_CONDUCAO) mudar(TACO_PAUSA, s.ultimo_t);
+                    contar(gap, agora, 0);
+                    ESP_LOGI(TAG, "desligado %lld s (conta como %d)", (long long)gap, s.atividade);
+                }
+            }
+            s.ultimo_t = agora;
+            verificar_semana(agora);
+            s_parado = true;
+            s_parado_desde = agora;
+        }
+        int64_t dt = agora - s.ultimo_t;
+        if (dt < 0 || dt > 120) dt = 1;   // salto de hora: ignora
+        s.ultimo_t = agora;
+
+        bool andar = s_andando_s >= 3;
+        bool parar = s_parado_s >= 10;
+        if (andar && s_parado) { s_parado = false; s_falou_parado = false; }
+        if (parar && !s_parado) { s_parado = true; s_parado_desde = agora; }
+
+        if (!s.aberta) {
+            s_pede_inicio = !s_parado;
+        } else {
+            s_pede_inicio = false;
+            if (!s_parado && s.atividade != TACO_CONDUCAO) mudar(TACO_CONDUCAO, agora);
+            if (s_parado && s.atividade == TACO_CONDUCAO) {
+                mudar(TACO_MARTELO, s_parado_desde);   // parou: martelo, como o tacógrafo
+            }
+            if (s_parado && s.atividade == TACO_MARTELO && !s_falou_parado && agora - s_parado_desde >= 60) {
+                s_falou_parado = true;
+                audio_falar1("caminhao_parado");
+            }
+            contar(dt, agora, v);
+            verificar_semana(agora);
+            avisos(agora);
+        }
+        bool gravar = (++ciclos % 30) == 0;
+        xSemaphoreGive(s_mx);
+        if (gravar) {
+            xSemaphoreTake(s_mx, portMAX_DELAY);
+            guardar();
+            xSemaphoreGive(s_mx);
+        }
+    }
+}
+
+// ------------------------------------------------------------------ API
+void taco_iniciar(void)
+{
+    s_mx = xSemaphoreCreateMutex();
+    carregar();
+    xTaskCreate(tarefa, "taco", 4096, NULL, 4, NULL);
+}
+
+static int32_t soma_cond(int64_t desde)
+{
+    int32_t t = 0;
+    for (int i = 0; i < s_nhist; i++)
+        if (s_hist[i].inicio >= desde) t += s_hist[i].cond;
+    return t;
+}
+
+void taco_info(taco_info_t *o)
+{
+    memset(o, 0, sizeof *o);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    o->tem_hora = s_tem_hora;
+    o->aberta = s.aberta;
+    o->atividade = s.aberta ? (taco_ativ_t)s.atividade : TACO_DESCANSO;
+    o->agora = s.ultimo_t;
+    o->inicio = s.inicio;
+    o->fim_anterior = s.fim_anterior;
+    o->cond_dia = s.cond_dia;
+    o->trab_dia = s.trab_dia;
+    o->pausa_dia = s.pausa_dia;
+    o->cond_cont = s.cond_cont;
+    o->seg_atual = s.aberta ? (int32_t)(s.ultimo_t - s.inicio_ativ) : (s.fim_anterior ? (int32_t)(s.ultimo_t - s.fim_anterior) : 0);
+    o->split15 = s.split15;
+    o->km_dia = s.km_dia;
+    o->ext_disp = 2 - s.ext_usadas;
+    if (o->ext_disp < 0) o->ext_disp = 0;
+    o->red_disp = 3 - s.red_usados;
+    if (o->red_disp < 0) o->red_disp = 0;
+    o->lim_dia = (o->ext_disp > 0 || s.cond_dia > H(9)) ? H(10) : H(9);
+    o->amp_fim13 = s.inicio + H(13);
+    o->amp_fim15 = s.inicio + H(15);
+    o->falta_pausa = H(4.5) - s.cond_cont;
+    int64_t amp_fim = o->red_disp > 0 ? o->amp_fim15 : o->amp_fim13;
+    int32_t p = o->lim_dia - s.cond_dia;
+    if (o->falta_pausa < p) p = o->falta_pausa;
+    if (s.aberta && amp_fim - s.ultimo_t < p) p = (int32_t)(amp_fim - s.ultimo_t);
+    o->pode_conduzir = p < 0 ? 0 : p;
+    // semana: desde segunda-feira 00:00 local
+    int64_t loc = config_hora_local(s.ultimo_t);
+    int64_t seg_local = ((loc / 86400 + 3) / 7) * 7 - 3;   // dia (local) da segunda-feira
+    int64_t seg_utc = seg_local * 86400 - (loc - s.ultimo_t);
+    o->semana_cond = soma_cond(seg_utc) + (s.aberta ? s.cond_dia : 0);
+    o->duas_semanas_cond = soma_cond(seg_utc - 7 * 86400) + (s.aberta ? s.cond_dia : 0);
+    o->infr_vel = s.infr_vel;
+    o->infr_cont = s.infr_cont;
+    o->infr_dia = s.infr_dia;
+    o->parado = s_parado;
+    o->parado_desde = s_parado_desde;
+    o->pede_inicio = s_pede_inicio;
+    o->pode_reabrir = !s.aberta && s_nhist > 0 && s.fim_anterior > 0;
+    xSemaphoreGive(s_mx);
+}
+
+void taco_iniciar_jornada(void)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (!s.aberta && s_tem_hora) {
+        int64_t agora = s.ultimo_t;
+        verificar_semana(agora);
+        // descanso diário (9 h ou mais) desde a última jornada: as 4h30 recomeçam
+        if (s.fim_anterior == 0 || agora - s.fim_anterior >= H(9)) {
+            s.cond_cont = 0;
+            s.split15 = 0;
+        }
+        s.aberta = 1;
+        s.inicio = agora;
+        s.cond_dia = s.trab_dia = s.pausa_dia = 0;
+        s.km_dia = 0;
+        s.infr_vel = s.infr_cont = s.infr_dia = 0;
+        s.avisos = 0;
+        s.atividade = s_parado ? TACO_MARTELO : TACO_CONDUCAO;
+        s.inicio_ativ = agora;
+        s_reset_neste_seg = false;
+        guardar();
+        ESP_LOGI(TAG, "jornada iniciada");
+    }
+    xSemaphoreGive(s_mx);
+}
+
+void taco_encerrar_jornada(void)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (s.aberta) {
+        int64_t agora = s.ultimo_t;
+        fim_segmento(agora);
+        taco_dia_t d = {
+            .inicio = s.inicio, .fim = agora,
+            .cond = s.cond_dia, .trab = s.trab_dia, .pausa = s.pausa_dia,
+            .km = s.km_dia, .infr = (uint8_t)(s.infr_vel + s.infr_cont + s.infr_dia),
+        };
+        memmove(&s_hist[1], &s_hist[0], sizeof(taco_dia_t) * (MAX_HIST - 1));
+        s_hist[0] = d;
+        if (s_nhist < MAX_HIST) s_nhist++;
+        if (s.cond_dia > H(9)) s.ext_usadas++;
+        if (agora - s.inicio > H(13)) s.red_usados++;
+        s.aberta = 0;
+        s.fim_anterior = agora;
+        s.atividade = TACO_DESCANSO;
+        s.inicio_ativ = agora;
+        guardar();
+        ESP_LOGI(TAG, "jornada encerrada");
+    }
+    xSemaphoreGive(s_mx);
+}
+
+void taco_reabrir_jornada(void)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (!s.aberta && s_nhist > 0) {
+        taco_dia_t d = s_hist[0];
+        int64_t agora = s.ultimo_t;
+        if (d.cond > H(9) && s.ext_usadas > 0) s.ext_usadas--;
+        if (d.fim - d.inicio > H(13) && s.red_usados > 0) s.red_usados--;
+        memmove(&s_hist[0], &s_hist[1], sizeof(taco_dia_t) * (MAX_HIST - 1));
+        s_nhist--;
+        s.aberta = 1;
+        s.inicio = d.inicio;
+        s.cond_dia = d.cond;
+        s.trab_dia = d.trab;
+        // o tempo fechado conta como pausa (o motorista não estava a trabalhar)
+        s.pausa_dia = d.pausa + (int32_t)(agora - d.fim);
+        s.km_dia = d.km;
+        s.atividade = TACO_PAUSA;
+        s.inicio_ativ = d.fim;
+        s.fim_anterior = 0;
+        s_reset_neste_seg = false;
+        guardar();
+        ESP_LOGI(TAG, "jornada reaberta");
+    }
+    xSemaphoreGive(s_mx);
+}
+
+void taco_definir_atividade(taco_ativ_t a)
+{
+    if (a != TACO_PAUSA && a != TACO_MARTELO && a != TACO_CARGA) return;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (s.aberta && s_parado) {
+        // a escolha vale desde que parou (se ainda estava no martelo automático)
+        int64_t desde = (s.atividade == TACO_MARTELO && s.inicio_ativ >= s_parado_desde) ? s_parado_desde : s.ultimo_t;
+        if (desde == s_parado_desde && s.atividade == TACO_MARTELO && a != TACO_MARTELO) {
+            int32_t ja = (int32_t)(s.ultimo_t - s_parado_desde);
+            s.trab_dia -= ja;
+            if (s.trab_dia < 0) s.trab_dia = 0;
+            s.atividade = a;
+            s.inicio_ativ = s_parado_desde;
+            if (a == TACO_PAUSA) s.pausa_dia += ja;
+            else s.trab_dia += ja;
+        } else {
+            mudar(a, s.ultimo_t);
+        }
+        s_falou_parado = true;
+        guardar();
+    }
+    xSemaphoreGive(s_mx);
+}
+
+void taco_infracao_velocidade(void)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (s.aberta) s.infr_vel++;
+    xSemaphoreGive(s_mx);
+}
+
+int taco_historico(taco_dia_t *out, int max)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    int n = s_nhist < max ? s_nhist : max;
+    memcpy(out, s_hist, sizeof(taco_dia_t) * n);
+    xSemaphoreGive(s_mx);
+    return n;
+}

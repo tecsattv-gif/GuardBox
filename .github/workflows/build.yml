@@ -2,7 +2,7 @@ name: Build GuardBox
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'trabalho/**']
   workflow_dispatch:
 
 permissions:
@@ -41,10 +41,12 @@ jobs:
             build/teste-luz.bin
 
       - name: Ler versão
+        if: github.ref == 'refs/heads/main'
         id: ver
         run: echo "v=$(grep -oP 'GUARDBOX_VERSION "\K[^"]+' main/main.c)" >> "$GITHUB_OUTPUT"
 
       - name: Publicar versão (usada pela atualização automática)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.v }}

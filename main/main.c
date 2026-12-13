@@ -15,10 +15,15 @@
 #include "ui.h"
 #include "wifi.h"
 #include "ota.h"
+#include "config.h"
+#include "sdcard.h"
+#include "audio.h"
+#include "taco.h"
+#include "radar.h"
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.4.2"
+#define GUARDBOX_VERSION "0.5.0"
 
 // diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
 // está. Se a tela travar, a última linha mostra onde.
@@ -54,6 +59,8 @@ void app_main(void)
         nvs_flash_init();
     }
 
+    config_carregar();
+
     // tela
     if (board_p4_display_init() != ESP_OK) {
         ESP_LOGE(TAG, "Falha ao ligar a tela");
@@ -63,9 +70,18 @@ void app_main(void)
         ESP_LOGE(TAG, "Falha ao iniciar o LVGL");
     }
 
-    // GPS
+    // som (o codec usa o I2S e o I2C do toque)
+    board_p4_boot_step = "som";
+    audio_iniciar();
+
+    // GPS e TacoGuard
     board_p4_boot_step = "gps";
     gps_start();
+    taco_iniciar();
+
+    // SpeedGuard: radares, avisos e parks (antes das telas, que leem o estado)
+    board_p4_boot_step = "radar";
+    radar_iniciar();
 
     // telas
     if (lvgl_glue_lock(0)) {
@@ -78,6 +94,12 @@ void app_main(void)
     board_p4_boot_step = "wifi";
     wifi_iniciar();
     ota_iniciar(GUARDBOX_VERSION);
+
+    // cartão SD: depois do Wi-Fi, que inicia o controlador SDMMC partilhado
+    // (o Wi-Fi usa o slot 1, o cartão o slot 0 - como no exemplo da Espressif)
+    board_p4_boot_step = "sd";
+    for (int i = 0; i < 150 && !wifi_arranque_terminado(); i++) vTaskDelay(pdMS_TO_TICKS(100));
+    sdcard_montar();
     ota_marcar_valida();   // chegou até aqui: a versão arranca bem
 
     board_p4_boot_step = "a funcionar";

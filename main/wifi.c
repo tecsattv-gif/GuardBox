@@ -269,3 +269,6 @@ int8_t wifi_rssi(void)
 }
 
 const char *wifi_diag(void) { return s_diag; }
+
+// o arranque do chip Wi-Fi terminou (bem ou mal)
+bool wifi_arranque_terminado(void) { return s_pronto || s_estado == WIFI_ERRO_CHIP; }

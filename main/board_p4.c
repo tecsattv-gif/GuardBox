@@ -647,3 +647,6 @@ bool board_p4_touch_read(int *x, int *y, bool *pressed)
     }
     return false;
 }
+
+// barramento I2C partilhado (toque GT911 e codec de som ES8311)
+i2c_master_bus_handle_t board_p4_i2c_bus(void) { return s_i2c_bus; }

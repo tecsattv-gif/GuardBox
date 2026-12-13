@@ -13,6 +13,10 @@
 #include "board_p4.h"
 #include "wifi.h"
 #include "ota.h"
+#include "audio.h"
+#include "taco.h"
+#include "radar.h"
+#include "sdcard.h"
 
 LV_FONT_DECLARE(gb_font_18);
 LV_FONT_DECLARE(gb_font_24);
@@ -31,6 +35,9 @@ LV_FONT_DECLARE(gb_font_speed);
 #define VEL_MAX_ARCO  130
 
 static const char *s_versao = "";
+
+static void criar_cartoes_painel(lv_obj_t *col);
+static void criar_config_extra(lv_obj_t *lista);
 
 // ---------------------------------------------------------------- utilidades
 static lv_obj_t *rotulo(lv_obj_t *pai, const lv_font_t *f, lv_color_t cor, const char *txt)
@@ -129,15 +136,9 @@ static void atualizar_painel(lv_timer_t *t)
         lv_label_set_text(s_hora, buf);
     }
 
-    // precisão e posição
     if (g.valid && !sem_dados) {
-        snprintf(buf, sizeof buf, "%.1f", g.hdop);
-        lv_label_set_text(s_hdop, buf);
-        snprintf(buf, sizeof buf, "%.5f\n%.5f", g.lat, g.lon);
-        lv_label_set_text(s_pos, buf);
-    } else {
-        lv_label_set_text(s_hdop, "–");
-        lv_label_set_text(s_pos, "–\n–");
+        snprintf(buf, sizeof buf, "GPS OK  •  precisão %.1f", g.hdop);
+        lv_label_set_text(s_estado, buf);
     }
 
     // velocidade
@@ -151,11 +152,23 @@ static void atualizar_painel(lv_timer_t *t)
     }
     lv_arc_set_value(s_arco, v > VEL_MAX_ARCO ? VEL_MAX_ARCO : v);
 
-    // aviso de velocidade excedida: contagem de 1 minuto acima de 90
+    // aviso de velocidade excedida: contagem acima do limite, com som
+    static int s_ult_som = 99999;
     if (v > g_cfg.limite_kmh) {
-        if (s_acima_desde == 0) s_acima_desde = agora;
+        if (s_acima_desde == 0) {
+            s_acima_desde = agora;
+            s_ult_som = 99999;
+            audio_falar1("atencao_velocidade");   // bipe/voz no início da contagem
+        }
         int passados = (int)((agora - s_acima_desde) / 1000000);
         int resta = g_cfg.contagem_s - passados;
+        if (resta != s_ult_som) {
+            if (resta == 20 && g_cfg.contagem_s > 20) audio_falar1("faltam_20_segundos");
+            else if (resta < 20 && resta > 0 && resta % 2 == 0) audio_bip();   // bipe intermitente nos últimos 20 s
+            else if (resta == 0) { audio_falar1("tempo_excedido"); taco_infracao_velocidade(); }
+            else if (resta < 0 && (-resta) % 3 == 0) audio_bip();
+            s_ult_som = resta;
+        }
         cor_velocidade(COR_VERMELHO);
         lv_obj_clear_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
         if (resta > 0) {
@@ -530,6 +543,8 @@ static void criar_config(void)
     lv_obj_t *bo = botao(c6, &gb_font_24, "Procurar", 150, 60, ota_verificar_cb);
     lv_obj_align(bo, LV_ALIGN_RIGHT_MID, 0, 0);
 
+    criar_config_extra(lista);
+
     // sobre
     char sobre[96];
     snprintf(sobre, sizeof sobre, "GuardBox %s  •  Luiz Alberto Cardoso", s_versao);
@@ -722,9 +737,7 @@ static void criar_painel(void)
     lv_label_set_long_mode(s_estado, LV_LABEL_LONG_WRAP);
     lv_obj_align(s_estado, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
-    info(col, 208, "Precisão (HDOP)", &s_hdop, &gb_font_34);
-    lv_obj_t *pc = info(col, 312, "Posição", &s_pos, &gb_font_18);
-    (void)pc;
+    criar_cartoes_painel(col);
 
     // faixa de aviso (escondida até passar do limite)
     s_aviso = lv_obj_create(s_painel);
@@ -739,6 +752,943 @@ static void criar_painel(void)
     lv_obj_add_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
 
     lv_timer_create(atualizar_painel, 100, NULL);
+}
+
+// ================================================================ TacoGuard, SpeedGuard e avisos
+static lv_obj_t *s_taco, *s_radar, *s_park_tela;
+static lv_obj_t *s_pn_taco_tit, *s_pn_taco_val, *s_pn_rad_tit, *s_pn_rad_val;
+
+static void fmt_hm(char *b, size_t n, int32_t seg)
+{
+    if (seg < 0) seg = 0;
+    snprintf(b, n, "%ldh%02ld", (long)(seg / 3600), (long)((seg % 3600) / 60));
+}
+
+static void fmt_hora(char *b, size_t n, int64_t utc)
+{
+    int64_t l = config_hora_local(utc);
+    int64_t d = ((l % 86400) + 86400) % 86400;
+    snprintf(b, n, "%02d:%02d", (int)(d / 3600), (int)((d % 3600) / 60));
+}
+
+static const char *ativ_txt(taco_ativ_t a)
+{
+    switch (a) {
+        case TACO_CONDUCAO: return "Condução";
+        case TACO_MARTELO:  return "Martelo";
+        case TACO_PAUSA:    return "Pausa";
+        case TACO_CARGA:    return "Carga / descarga";
+        default:            return "Jornada fechada";
+    }
+}
+
+static lv_color_t ativ_cor(taco_ativ_t a)
+{
+    switch (a) {
+        case TACO_CONDUCAO: return COR_DESTAQUE;
+        case TACO_PAUSA:    return lv_color_hex(0x4FA3F7);
+        case TACO_MARTELO:
+        case TACO_CARGA:    return COR_AMARELO;
+        default:            return COR_FRACO;
+    }
+}
+
+static void abrir_taco(lv_event_t *e)  { (void)e; ir_para(s_taco, true); }
+static void abrir_radar(lv_event_t *e) { (void)e; ir_para(s_radar, true); }
+static void voltar_radar(lv_event_t *e) { (void)e; ir_para(s_radar, false); }
+
+// cartões do painel (coluna da direita, por baixo do GPS): TacoGuard e SpeedGuard
+static void criar_cartoes_painel(lv_obj_t *col)
+{
+    lv_obj_t *t = cartao(col, 0, 208, 270, 92);
+    lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(t, lv_color_hex(0x232A32), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(t, abrir_taco, LV_EVENT_CLICKED, NULL);
+    s_pn_taco_tit = rotulo(t, &gb_font_18, COR_FRACO, "TacoGuard");
+    lv_obj_align(s_pn_taco_tit, LV_ALIGN_TOP_LEFT, 0, 0);
+    s_pn_taco_val = rotulo(t, &gb_font_24, COR_TEXTO, "Jornada fechada");
+    lv_obj_set_width(s_pn_taco_val, 242);
+    lv_label_set_long_mode(s_pn_taco_val, LV_LABEL_LONG_DOT);
+    lv_obj_align(s_pn_taco_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+
+    lv_obj_t *r = cartao(col, 0, 312, 270, 92);
+    lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(r, lv_color_hex(0x232A32), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(r, abrir_radar, LV_EVENT_CLICKED, NULL);
+    s_pn_rad_tit = rotulo(r, &gb_font_18, COR_FRACO, "SpeedGuard  •  próximo park");
+    lv_obj_align(s_pn_rad_tit, LV_ALIGN_TOP_LEFT, 0, 0);
+    s_pn_rad_val = rotulo(r, &gb_font_18, COR_TEXTO, "–");
+    lv_obj_set_width(s_pn_rad_val, 242);
+    lv_label_set_long_mode(s_pn_rad_val, LV_LABEL_LONG_DOT);
+    lv_obj_align(s_pn_rad_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+}
+
+// ---------------------------------------------------------------- confirmação
+typedef void (*acao_t)(void);
+static acao_t s_conf_acao;
+
+static void conf_cb(lv_event_t *e)
+{
+    lv_obj_t *mb = lv_event_get_current_target(e);
+    const char *t = lv_msgbox_get_active_btn_text(mb);
+    if (t && !strcmp(t, "Sim") && s_conf_acao) s_conf_acao();
+    lv_msgbox_close(mb);
+}
+
+static void confirmar(const char *titulo, const char *texto, acao_t acao)
+{
+    static const char *btns[] = {"Não", "Sim", ""};
+    s_conf_acao = acao;
+    lv_obj_t *mb = lv_msgbox_create(NULL, titulo, texto, btns, false);
+    lv_obj_set_width(mb, 520);
+    lv_obj_center(mb);
+    lv_obj_set_style_bg_color(mb, COR_CARTAO, 0);
+    lv_obj_set_style_border_color(mb, COR_DESTAQUE, 0);
+    lv_obj_set_style_border_width(mb, 3, 0);
+    lv_obj_set_style_radius(mb, 18, 0);
+    lv_obj_set_style_text_color(mb, COR_TEXTO, 0);
+    lv_obj_set_style_text_font(mb, &gb_font_24, 0);
+    lv_obj_t *bt = lv_msgbox_get_btns(mb);
+    lv_obj_set_height(bt, 70);
+    lv_obj_set_style_text_font(bt, &gb_font_24, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(bt, lv_color_hex(0x2A323B), LV_PART_ITEMS);
+    lv_obj_set_style_text_color(bt, COR_TEXTO, LV_PART_ITEMS);
+    lv_btnmatrix_set_btn_width(bt, 0, 1);
+    lv_obj_add_event_cb(mb, conf_cb, LV_EVENT_VALUE_CHANGED, NULL);
+}
+
+// ---------------------------------------------------------------- tela TacoGuard
+static lv_obj_t *s_tg_estado, *s_tg_tempo, *s_tg_b_ini, *s_tg_b_fim, *s_tg_b_reab, *s_tg_ativ;
+static lv_obj_t *s_tg_pode, *s_tg_pode_sub, *s_tg_cont, *s_tg_cont_bar, *s_tg_cont_sub;
+static lv_obj_t *s_tg_dia, *s_tg_dia_bar, *s_tg_dia_sub, *s_tg_amp, *s_tg_sem, *s_tg_sem_bar, *s_tg_2sem, *s_tg_2sem_bar;
+static lv_obj_t *s_tg_infr, *s_tg_hist;
+
+static void j_iniciar(void) { taco_iniciar_jornada(); }
+static void j_encerrar(void) { taco_encerrar_jornada(); }
+static void j_reabrir(void) { taco_reabrir_jornada(); }
+static void tg_ini_cb(lv_event_t *e)  { (void)e; confirmar("Iniciar jornada", "Abrir a jornada agora?", j_iniciar); }
+static void tg_fim_cb(lv_event_t *e)  { (void)e; confirmar("Encerrar jornada", "Encerrar a jornada e começar o descanso?", j_encerrar); }
+static void tg_reab_cb(lv_event_t *e) { (void)e; confirmar("Reabrir jornada", "Reabrir a última jornada e continuar a contagem?", j_reabrir); }
+
+static void tg_ativ_cb(lv_event_t *e)
+{
+    lv_obj_t *bm = lv_event_get_target(e);
+    uint16_t id = lv_btnmatrix_get_selected_btn(bm);
+    static const taco_ativ_t m[] = {TACO_PAUSA, TACO_MARTELO, TACO_CARGA};
+    if (id < 3) taco_definir_atividade(m[id]);
+}
+
+static lv_obj_t *barra(lv_obj_t *pai, lv_color_t cor)
+{
+    lv_obj_t *b = lv_bar_create(pai);
+    lv_obj_set_size(b, 300, 16);
+    lv_bar_set_range(b, 0, 1000);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x2A323B), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(b, cor, LV_PART_INDICATOR);
+    return b;
+}
+
+static lv_obj_t *matriz(lv_obj_t *pai, const char **mapa, int w, int h)
+{
+    lv_obj_t *bm = lv_btnmatrix_create(pai);
+    lv_btnmatrix_set_map(bm, mapa);
+    lv_obj_set_size(bm, w, h);
+    lv_obj_set_style_bg_opa(bm, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(bm, 0, 0);
+    lv_obj_set_style_pad_all(bm, 0, 0);
+    lv_obj_set_style_pad_gap(bm, 8, 0);
+    lv_obj_set_style_text_font(bm, &gb_font_18, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(bm, COR_TEXTO, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(bm, lv_color_hex(0x2A323B), LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(bm, COR_DESTAQUE, LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_bg_color(bm, COR_DESTAQUE, LV_PART_ITEMS | LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(bm, lv_color_hex(0x0E1114), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_radius(bm, 12, LV_PART_ITEMS);
+    lv_obj_set_style_border_width(bm, 0, LV_PART_ITEMS);
+    return bm;
+}
+
+static lv_obj_t *lista_rola(lv_obj_t *tela, int h)
+{
+    lv_obj_t *l = lv_obj_create(tela);
+    lv_obj_remove_style_all(l);
+    lv_obj_set_size(l, 784, h);
+    lv_obj_align(l, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_flex_flow(l, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(l, 10, 0);
+    lv_obj_set_style_pad_left(l, 12, 0);
+    lv_obj_set_style_pad_bottom(l, 14, 0);
+    lv_obj_set_scroll_dir(l, LV_DIR_VER);
+    return l;
+}
+
+// cartão de lista com título pequeno em cima
+static lv_obj_t *cartao_l(lv_obj_t *lista, int h, const char *titulo)
+{
+    lv_obj_t *c = cartao(lista, 0, 0, 760, h);
+    lv_obj_t *t = rotulo(c, &gb_font_18, COR_FRACO, titulo);
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
+    return c;
+}
+
+static void criar_taco(void)
+{
+    s_taco = tela_nova();
+    botao_voltar(s_taco, voltar_painel);
+    lv_obj_t *tit = rotulo(s_taco, &gb_font_34, COR_TEXTO, "TacoGuard");
+    lv_obj_align(tit, LV_ALIGN_TOP_MID, 40, 14);
+    lv_obj_t *l = lista_rola(s_taco, 408);
+
+    // estado e jornada
+    lv_obj_t *c = cartao_l(l, 150, "Atividade");
+    s_tg_estado = rotulo(c, &gb_font_34, COR_TEXTO, "–");
+    lv_obj_align(s_tg_estado, LV_ALIGN_TOP_LEFT, 0, 24);
+    s_tg_tempo = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_align(s_tg_tempo, LV_ALIGN_TOP_LEFT, 0, 66);
+    s_tg_b_ini = botao(c, &gb_font_24, "Iniciar jornada", 250, 60, tg_ini_cb);
+    lv_obj_set_style_bg_color(s_tg_b_ini, COR_DESTAQUE, 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(s_tg_b_ini, 0), lv_color_hex(0x0E1114), 0);
+    lv_obj_align(s_tg_b_ini, LV_ALIGN_TOP_RIGHT, 0, 4);
+    s_tg_b_fim = botao(c, &gb_font_24, "Encerrar jornada", 250, 60, tg_fim_cb);
+    lv_obj_align(s_tg_b_fim, LV_ALIGN_TOP_RIGHT, 0, 4);
+    s_tg_b_reab = botao(c, &gb_font_18, "Reabrir a última", 250, 44, tg_reab_cb);
+    lv_obj_align(s_tg_b_reab, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+    static const char *ativ[] = {"Pausa", "Martelo", "Carga", ""};
+    s_tg_ativ = matriz(c, ativ, 420, 44);
+    lv_btnmatrix_set_btn_ctrl_all(s_tg_ativ, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_btnmatrix_set_one_checked(s_tg_ativ, true);
+    lv_obj_align(s_tg_ativ, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_add_event_cb(s_tg_ativ, tg_ativ_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    // pode conduzir
+    c = cartao_l(l, 110, "Ainda pode conduzir");
+    s_tg_pode = rotulo(c, &gb_font_56, COR_DESTAQUE, "–");
+    lv_obj_align(s_tg_pode, LV_ALIGN_BOTTOM_LEFT, 0, 6);
+    s_tg_pode_sub = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_set_width(s_tg_pode_sub, 470);
+    lv_label_set_long_mode(s_tg_pode_sub, LV_LABEL_LONG_WRAP);
+    lv_obj_align(s_tg_pode_sub, LV_ALIGN_RIGHT_MID, 0, 8);
+
+    // condução contínua
+    c = cartao_l(l, 110, "Condução desde a última pausa (máx. 4h30)");
+    s_tg_cont = rotulo(c, &gb_font_34, COR_TEXTO, "–");
+    lv_obj_align(s_tg_cont, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    s_tg_cont_bar = barra(c, COR_DESTAQUE);
+    lv_obj_align(s_tg_cont_bar, LV_ALIGN_TOP_RIGHT, 0, 30);
+    s_tg_cont_sub = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_align(s_tg_cont_sub, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+
+    // hoje
+    c = cartao_l(l, 110, "Condução hoje");
+    s_tg_dia = rotulo(c, &gb_font_34, COR_TEXTO, "–");
+    lv_obj_align(s_tg_dia, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    s_tg_dia_bar = barra(c, COR_DESTAQUE);
+    lv_obj_align(s_tg_dia_bar, LV_ALIGN_TOP_RIGHT, 0, 30);
+    s_tg_dia_sub = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_align(s_tg_dia_sub, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+
+    // amplitude
+    c = cartao_l(l, 100, "Amplitude da jornada");
+    s_tg_amp = rotulo(c, &gb_font_24, COR_TEXTO, "–");
+    lv_obj_set_width(s_tg_amp, 730);
+    lv_label_set_long_mode(s_tg_amp, LV_LABEL_LONG_WRAP);
+    lv_obj_align(s_tg_amp, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+
+    // semana
+    c = cartao_l(l, 130, "Semana (máx. 56 h)  •  duas semanas (máx. 90 h)");
+    s_tg_sem = rotulo(c, &gb_font_24, COR_TEXTO, "–");
+    lv_obj_align(s_tg_sem, LV_ALIGN_TOP_LEFT, 0, 32);
+    s_tg_sem_bar = barra(c, lv_color_hex(0x4FA3F7));
+    lv_obj_align(s_tg_sem_bar, LV_ALIGN_TOP_RIGHT, 0, 40);
+    s_tg_2sem = rotulo(c, &gb_font_24, COR_TEXTO, "–");
+    lv_obj_align(s_tg_2sem, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    s_tg_2sem_bar = barra(c, lv_color_hex(0x4FA3F7));
+    lv_obj_align(s_tg_2sem_bar, LV_ALIGN_BOTTOM_RIGHT, 0, -6);
+
+    // infrações
+    c = cartao_l(l, 84, "Infrações nesta jornada");
+    s_tg_infr = rotulo(c, &gb_font_24, COR_TEXTO, "–");
+    lv_obj_align(s_tg_infr, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+
+    // histórico
+    c = cartao_l(l, 300, "Últimas jornadas");
+    s_tg_hist = rotulo(c, &gb_font_18, COR_TEXTO, "–");
+    lv_obj_set_width(s_tg_hist, 730);
+    lv_obj_align(s_tg_hist, LV_ALIGN_TOP_LEFT, 0, 30);
+
+    lv_obj_t *nota = rotulo(l, &gb_font_18, COR_FRACO,
+                            "Regulamento CE 561/2006. Pausa: 45 min ou 15 + 30 min. O tacógrafo do camião\n"
+                            "é o registo oficial; o GuardBox só ajuda a acompanhar os tempos.");
+    (void)nota;
+}
+
+static void bar_val(lv_obj_t *b, int32_t v, int32_t max, lv_color_t normal)
+{
+    int x = max > 0 ? (int)((int64_t)v * 1000 / max) : 0;
+    lv_bar_set_value(b, x > 1000 ? 1000 : x, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(b, v >= max ? COR_VERMELHO : (x > 900 ? COR_AMARELO : normal), LV_PART_INDICATOR);
+}
+
+static void atualizar_taco_tela(const taco_info_t *t)
+{
+    char b[300], x[16], y[16], z[16];
+    lv_label_set_text(s_tg_estado, ativ_txt(t->atividade));
+    lv_obj_set_style_text_color(s_tg_estado, ativ_cor(t->atividade), 0);
+    if (!t->tem_hora) {
+        lv_label_set_text(s_tg_tempo, "À espera da hora do GPS…");
+    } else if (t->aberta) {
+        fmt_hm(x, sizeof x, t->seg_atual);
+        fmt_hora(y, sizeof y, t->inicio);
+        snprintf(b, sizeof b, "há %s  •  jornada desde as %s  •  %.0f km", x, y, t->km_dia);
+        lv_label_set_text(s_tg_tempo, b);
+    } else if (t->fim_anterior) {
+        fmt_hm(x, sizeof x, t->seg_atual);
+        snprintf(b, sizeof b, "Descanso há %s", x);
+        lv_label_set_text(s_tg_tempo, b);
+    } else {
+        lv_label_set_text(s_tg_tempo, "Toque em Iniciar jornada ao começar o dia");
+    }
+    if (t->aberta) {
+        lv_obj_add_flag(s_tg_b_ini, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_tg_b_fim, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_tg_b_reab, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_clear_flag(s_tg_b_ini, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_tg_b_fim, LV_OBJ_FLAG_HIDDEN);
+        if (t->pode_reabrir) lv_obj_clear_flag(s_tg_b_reab, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_tg_b_reab, LV_OBJ_FLAG_HIDDEN);
+    }
+    // botões de atividade: só com a jornada aberta e o camião parado
+    if (t->aberta && t->parado) {
+        lv_obj_clear_flag(s_tg_ativ, LV_OBJ_FLAG_HIDDEN);
+        int sel = t->atividade == TACO_PAUSA ? 0 : t->atividade == TACO_CARGA ? 2 : 1;
+        if (!lv_btnmatrix_has_btn_ctrl(s_tg_ativ, sel, LV_BTNMATRIX_CTRL_CHECKED))
+            lv_btnmatrix_set_btn_ctrl(s_tg_ativ, sel, LV_BTNMATRIX_CTRL_CHECKED);
+    } else {
+        lv_obj_add_flag(s_tg_ativ, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    fmt_hm(x, sizeof x, t->aberta ? t->pode_conduzir : 0);
+    lv_label_set_text(s_tg_pode, t->aberta ? x : "–");
+    lv_obj_set_style_text_color(s_tg_pode, t->pode_conduzir < 1800 ? (t->pode_conduzir <= 0 ? COR_VERMELHO : COR_AMARELO) : COR_DESTAQUE, 0);
+    fmt_hm(x, sizeof x, t->falta_pausa);
+    fmt_hm(y, sizeof y, t->lim_dia - t->cond_dia);
+    fmt_hora(z, sizeof z, t->red_disp > 0 ? t->amp_fim15 : t->amp_fim13);
+    snprintf(b, sizeof b, "Até à pausa: %s\nAté ao limite do dia (%dh): %s\nFim da amplitude: %s",
+             x, (int)(t->lim_dia / 3600), y, t->aberta ? z : "–");
+    lv_label_set_text(s_tg_pode_sub, b);
+
+    fmt_hm(x, sizeof x, t->cond_cont);
+    lv_label_set_text(s_tg_cont, x);
+    bar_val(s_tg_cont_bar, t->cond_cont, 16200, COR_DESTAQUE);
+    snprintf(b, sizeof b, "%s", t->split15 ? "1.ª parte da pausa (15 min) feita: faltam 30 min" : "Pausa: 45 min (ou 15 + 30)");
+    lv_label_set_text(s_tg_cont_sub, b);
+
+    fmt_hm(x, sizeof x, t->cond_dia);
+    lv_label_set_text(s_tg_dia, x);
+    bar_val(s_tg_dia_bar, t->cond_dia, t->lim_dia, COR_DESTAQUE);
+    fmt_hm(y, sizeof y, t->trab_dia);
+    fmt_hm(z, sizeof z, t->pausa_dia);
+    snprintf(b, sizeof b, "martelo %s  •  pausas %s  •  10 h: %d esta semana", y, z, t->ext_disp);
+    lv_label_set_text(s_tg_dia_sub, b);
+
+    if (t->aberta) {
+        char i[8], a13[8], a15[8];
+        fmt_hora(i, sizeof i, t->inicio);
+        fmt_hora(a13, sizeof a13, t->amp_fim13);
+        fmt_hora(a15, sizeof a15, t->amp_fim15);
+        fmt_hm(x, sizeof x, (int32_t)(t->agora - t->inicio));
+        snprintf(b, sizeof b, "Início %s  •  %s de jornada  •  13 h às %s  •  15 h às %s (reduzidos: %d)",
+                 i, x, a13, a15, t->red_disp);
+    } else {
+        snprintf(b, sizeof b, "Jornada fechada  •  descansos reduzidos disponíveis: %d", t->red_disp);
+    }
+    lv_label_set_text(s_tg_amp, b);
+
+    fmt_hm(x, sizeof x, t->semana_cond);
+    snprintf(b, sizeof b, "Semana: %s", x);
+    lv_label_set_text(s_tg_sem, b);
+    bar_val(s_tg_sem_bar, t->semana_cond, 56 * 3600, lv_color_hex(0x4FA3F7));
+    fmt_hm(x, sizeof x, t->duas_semanas_cond);
+    snprintf(b, sizeof b, "Duas semanas: %s", x);
+    lv_label_set_text(s_tg_2sem, b);
+    bar_val(s_tg_2sem_bar, t->duas_semanas_cond, 90 * 3600, lv_color_hex(0x4FA3F7));
+
+    snprintf(b, sizeof b, "Velocidade: %d  •  Sem pausa: %d  •  Condução diária: %d", t->infr_vel, t->infr_cont, t->infr_dia);
+    lv_label_set_text(s_tg_infr, b);
+    lv_obj_set_style_text_color(s_tg_infr, (t->infr_vel + t->infr_cont + t->infr_dia) ? COR_VERMELHO : COR_TEXTO, 0);
+
+    static int64_t ult_hist = -1;
+    taco_dia_t h[8];
+    int n = taco_historico(h, 8);
+    int64_t marca = n ? h[0].fim + n : 0;
+    if (marca != ult_hist) {
+        ult_hist = marca;
+        static const char *ds[] = {"Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"};
+        int p = 0;
+        b[0] = 0;
+        static char hb[900];
+        hb[0] = 0;
+        for (int i = 0; i < n; i++) {
+            int64_t l = config_hora_local(h[i].inicio);
+            int64_t dias = l / 86400;
+            int dsem = (int)((dias + 4) % 7);
+            char a[8], f[8], cnd[16];
+            fmt_hora(a, sizeof a, h[i].inicio);
+            fmt_hora(f, sizeof f, h[i].fim);
+            fmt_hm(cnd, sizeof cnd, h[i].cond);
+            // dia do mês a partir dos dias (aproximação: usa a data local)
+            p += snprintf(hb + p, sizeof hb - p, "%s  %s–%s  •  condução %s  •  %.0f km%s\n",
+                          ds[dsem], a, f, cnd, h[i].km, h[i].infr ? "  •  infrações" : "");
+            if (p >= (int)sizeof hb - 1) break;
+        }
+        lv_label_set_text(s_tg_hist, n ? hb : "Ainda não há jornadas encerradas");
+    }
+}
+
+// ---------------------------------------------------------------- tela SpeedGuard
+static lv_obj_t *s_rg_pn[3], *s_rg_tab[3], *s_rg_lim, *s_rg_msg, *s_rg_parks, *s_rg_base;
+static int s_rg_limite = 90;
+static int64_t s_rg_msg_ate;
+
+static void rg_tab(int i)
+{
+    for (int k = 0; k < 3; k++) {
+        if (k == i) lv_obj_clear_flag(s_rg_pn[k], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_rg_pn[k], LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_style_bg_color(s_rg_tab[k], k == i ? COR_DESTAQUE : lv_color_hex(0x2A323B), 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(s_rg_tab[k], 0), k == i ? lv_color_hex(0x0E1114) : COR_TEXTO, 0);
+    }
+}
+static void rg_tab0(lv_event_t *e) { (void)e; rg_tab(0); }
+static void rg_tab1(lv_event_t *e) { (void)e; rg_tab(1); }
+static void rg_tab2(lv_event_t *e) { (void)e; rg_tab(2); }
+
+static void rg_aviso(const char *t)
+{
+    lv_label_set_text(s_rg_msg, t);
+    s_rg_msg_ate = esp_timer_get_time() + 4000000;
+}
+
+static void rg_lim_cb(lv_event_t *e)
+{
+    lv_obj_t *bm = lv_event_get_target(e);
+    uint16_t id = lv_btnmatrix_get_selected_btn(bm);
+    static const int v[] = {50, 60, 70, 80, 90, 100, 110, 120, 130};
+    if (id < 9) s_rg_limite = v[id];
+}
+
+static void rg_reportar_cb(lv_event_t *e)
+{
+    lv_obj_t *bm = lv_event_get_target(e);
+    uint16_t id = lv_btnmatrix_get_selected_btn(bm);
+    radar_tipo_t t = (radar_tipo_t)(uintptr_t)lv_event_get_user_data(e) + id;
+    if (t >= RT_N) return;
+    char b[96];
+    if (radar_reportar(t, RT_E_AVISO(t) ? 0 : s_rg_limite)) {
+        if (RT_E_AVISO(t)) snprintf(b, sizeof b, "%s reportado aqui. Obrigado!", radar_tipo_txt[t]);
+        else snprintf(b, sizeof b, "%s (%d km/h) reportado aqui. Obrigado!", radar_tipo_txt[t], s_rg_limite);
+    } else {
+        snprintf(b, sizeof b, "Sem posição do GPS: não deu para reportar");
+    }
+    rg_aviso(b);
+}
+
+// ---- adicionar park
+static lv_obj_t *s_pk_nome, *s_pk_tipo, *s_pk_flags;
+
+static void pk_guardar(lv_event_t *e)
+{
+    (void)e;
+    int tipo = 0;
+    for (int i = 0; i < 3; i++) if (lv_btnmatrix_has_btn_ctrl(s_pk_tipo, i, LV_BTNMATRIX_CTRL_CHECKED)) tipo = i;
+    uint8_t fl = 0;
+    if (lv_btnmatrix_has_btn_ctrl(s_pk_flags, 0, LV_BTNMATRIX_CTRL_CHECKED)) fl |= PK_DUCHE;
+    if (lv_btnmatrix_has_btn_ctrl(s_pk_flags, 1, LV_BTNMATRIX_CTRL_CHECKED)) fl |= PK_SEGURO;
+    if (lv_btnmatrix_has_btn_ctrl(s_pk_flags, 2, LV_BTNMATRIX_CTRL_CHECKED)) fl |= PK_RESTAUR;
+    if (tipo == 1) fl |= PK_COMBUST;
+    bool ok = radar_adicionar_park(lv_textarea_get_text(s_pk_nome), tipo, fl);
+    ir_para(s_radar, false);
+    rg_tab(1);
+    rg_aviso(ok ? "Park guardado aqui" : "Sem posição do GPS: park não guardado");
+}
+
+static void pk_abrir(lv_event_t *e)
+{
+    (void)e;
+    lv_textarea_set_text(s_pk_nome, "");
+    ir_para(s_park_tela, true);
+}
+
+static void criar_park_tela(void)
+{
+    s_park_tela = tela_nova();
+    botao_voltar(s_park_tela, voltar_radar);
+    lv_obj_t *t = rotulo(s_park_tela, &gb_font_24, COR_TEXTO, "Adicionar park aqui");
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 186, 22);
+    lv_obj_t *ok = botao(s_park_tela, &gb_font_24, "Guardar", 150, 52, pk_guardar);
+    lv_obj_set_style_bg_color(ok, COR_DESTAQUE, 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(ok, 0), lv_color_hex(0x0E1114), 0);
+    lv_obj_align(ok, LV_ALIGN_TOP_RIGHT, -16, 10);
+    s_pk_nome = lv_textarea_create(s_park_tela);
+    lv_textarea_set_one_line(s_pk_nome, true);
+    lv_textarea_set_max_length(s_pk_nome, 38);
+    lv_textarea_set_placeholder_text(s_pk_nome, "Nome (vazio = Park 1, Park 2…)");
+    lv_obj_set_size(s_pk_nome, 330, 52);
+    lv_obj_align(s_pk_nome, LV_ALIGN_TOP_LEFT, 16, 72);
+    lv_obj_set_style_text_font(s_pk_nome, &gb_font_18, 0);
+    lv_obj_set_style_bg_color(s_pk_nome, COR_CARTAO, 0);
+    lv_obj_set_style_text_color(s_pk_nome, COR_TEXTO, 0);
+    lv_obj_set_style_border_color(s_pk_nome, COR_DESTAQUE, 0);
+    static const char *tipos[] = {"Park", "Posto", "Área", ""};
+    s_pk_tipo = matriz(s_park_tela, tipos, 200, 52);
+    lv_btnmatrix_set_btn_ctrl_all(s_pk_tipo, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_btnmatrix_set_one_checked(s_pk_tipo, true);
+    lv_btnmatrix_set_btn_ctrl(s_pk_tipo, 0, LV_BTNMATRIX_CTRL_CHECKED);
+    lv_obj_align(s_pk_tipo, LV_ALIGN_TOP_LEFT, 356, 72);
+    static const char *fl[] = {"Duche", "Seguro", "Restaurante", ""};
+    s_pk_flags = matriz(s_park_tela, fl, 222, 52);
+    lv_btnmatrix_set_btn_ctrl_all(s_pk_flags, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_obj_align(s_pk_flags, LV_ALIGN_TOP_RIGHT, -16, 72);
+    lv_obj_t *kb = lv_keyboard_create(s_park_tela);
+    lv_obj_set_size(kb, 800, 340);
+    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_text_font(kb, &lv_font_montserrat_20, 0);
+    lv_keyboard_set_textarea(kb, s_pk_nome);
+    lv_obj_add_event_cb(kb, pk_guardar, LV_EVENT_READY, NULL);
+}
+
+static lv_obj_t *painel_vazio(lv_obj_t *tela)
+{
+    lv_obj_t *p = lv_obj_create(tela);
+    lv_obj_remove_style_all(p);
+    lv_obj_set_size(p, 784, 362);
+    lv_obj_align(p, LV_ALIGN_BOTTOM_MID, 0, -4);
+    lv_obj_set_style_pad_left(p, 12, 0);
+    return p;
+}
+
+static void criar_radar(void)
+{
+    s_radar = tela_nova();
+    botao_voltar(s_radar, voltar_painel);
+    static const char *tabs[] = {"Reportar", "Parks", "Base"};
+    static lv_event_cb_t tcb[] = {rg_tab0, rg_tab1, rg_tab2};
+    for (int i = 0; i < 3; i++) {
+        s_rg_tab[i] = botao(s_radar, &gb_font_24, tabs[i], 160, 52, tcb[i]);
+        lv_obj_align(s_rg_tab[i], LV_ALIGN_TOP_RIGHT, -16 - (2 - i) * 170, 10);
+    }
+
+    // --- Reportar
+    lv_obj_t *p = s_rg_pn[0] = painel_vazio(s_radar);
+    lv_obj_t *t = rotulo(p, &gb_font_18, COR_FRACO, "Limite do radar (km/h)");
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
+    static const char *lims[] = {"50", "60", "70", "80", "90", "100", "110", "120", "130", ""};
+    s_rg_lim = matriz(p, lims, 760, 56);
+    lv_btnmatrix_set_btn_ctrl_all(s_rg_lim, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_btnmatrix_set_one_checked(s_rg_lim, true);
+    lv_btnmatrix_set_btn_ctrl(s_rg_lim, 4, LV_BTNMATRIX_CTRL_CHECKED);
+    lv_obj_set_style_text_font(s_rg_lim, &gb_font_24, LV_PART_ITEMS);
+    lv_obj_align(s_rg_lim, LV_ALIGN_TOP_LEFT, 0, 26);
+    lv_obj_add_event_cb(s_rg_lim, rg_lim_cb, LV_EVENT_VALUE_CHANGED, NULL);
+
+    t = rotulo(p, &gb_font_18, COR_FRACO, "Radar aqui (toque para reportar)");
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 96);
+    static const char *rads[] = {"Radar fixo", "Radar móvel", "Vel. média", "Semáforo", ""};
+    lv_obj_t *br = matriz(p, rads, 760, 74);
+    lv_obj_set_style_text_font(br, &gb_font_24, LV_PART_ITEMS);
+    lv_obj_align(br, LV_ALIGN_TOP_LEFT, 0, 122);
+    lv_obj_add_event_cb(br, rg_reportar_cb, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)RT_FIXO);
+
+    t = rotulo(p, &gb_font_18, COR_FRACO, "Aviso aqui (some sozinho em 6 h)");
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 208);
+    static const char *avs[] = {"Polícia", "Acidente", "Fila", "Obra", "Perigo", ""};
+    lv_obj_t *ba = matriz(p, avs, 760, 74);
+    lv_obj_set_style_text_font(ba, &gb_font_24, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(ba, lv_color_hex(0x3A2F1E), LV_PART_ITEMS);
+    lv_obj_align(ba, LV_ALIGN_TOP_LEFT, 0, 234);
+    lv_obj_add_event_cb(ba, rg_reportar_cb, LV_EVENT_VALUE_CHANGED, (void *)(uintptr_t)RT_POLICIA);
+
+    s_rg_msg = rotulo(p, &gb_font_24, COR_DESTAQUE, "");
+    lv_obj_align(s_rg_msg, LV_ALIGN_TOP_LEFT, 0, 322);
+
+    // --- Parks
+    p = s_rg_pn[1] = painel_vazio(s_radar);
+    lv_obj_t *add = botao(p, &gb_font_24, "+ Adicionar park aqui", 330, 56, pk_abrir);
+    lv_obj_align(add, LV_ALIGN_TOP_RIGHT, -12, 0);
+    t = rotulo(p, &gb_font_18, COR_FRACO, "Parks à frente, no seu sentido");
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 18);
+    s_rg_parks = lv_obj_create(p);
+    lv_obj_remove_style_all(s_rg_parks);
+    lv_obj_set_size(s_rg_parks, 772, 296);
+    lv_obj_align(s_rg_parks, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_set_flex_flow(s_rg_parks, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(s_rg_parks, 8, 0);
+    lv_obj_set_scroll_dir(s_rg_parks, LV_DIR_VER);
+
+    // --- Base
+    p = s_rg_pn[2] = painel_vazio(s_radar);
+    s_rg_base = rotulo(p, &gb_font_24, COR_TEXTO, "");
+    lv_obj_set_width(s_rg_base, 760);
+    lv_label_set_long_mode(s_rg_base, LV_LABEL_LONG_WRAP);
+    lv_obj_align(s_rg_base, LV_ALIGN_TOP_LEFT, 0, 0);
+
+    rg_tab(0);
+    criar_park_tela();
+}
+
+static void atualizar_parks_lista(void)
+{
+    static park_frente_t pk[10];
+    static char marca_ant[64] = "";
+    int n = radar_parks(pk, 10);
+    // só refaz a lista quando muda (evita piscar)
+    char marca[64];
+    snprintf(marca, sizeof marca, "%d|%s|%.0f", n, n ? pk[0].nome : "", n ? pk[0].dist_km * 10 : 0);
+    if (!strcmp(marca, marca_ant) && n) {
+        // atualiza só as distâncias
+        for (int i = 0; i < n && i < (int)lv_obj_get_child_cnt(s_rg_parks); i++) {
+            lv_obj_t *c = lv_obj_get_child(s_rg_parks, i);
+            char b[16];
+            snprintf(b, sizeof b, "%.1f km", pk[i].dist_km);
+            lv_label_set_text(lv_obj_get_child(c, 1), b);
+        }
+        return;
+    }
+    strcpy(marca_ant, marca);
+    lv_obj_clean(s_rg_parks);
+    if (n == 0) {
+        rotulo(s_rg_parks, &gb_font_24, COR_FRACO, "Sem parks à frente (ou sem base carregada)");
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        lv_obj_t *c = cartao(s_rg_parks, 0, 0, 760, 74);
+        lv_obj_set_style_pad_all(c, 10, 0);
+        lv_obj_t *nm = rotulo(c, &gb_font_24, (pk[i].flags & PK_MEU) ? COR_DESTAQUE : COR_TEXTO, pk[i].nome);
+        lv_obj_set_width(nm, 560);
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
+        lv_obj_align(nm, LV_ALIGN_TOP_LEFT, 0, 0);
+        char b[96];
+        snprintf(b, sizeof b, "%.1f km", pk[i].dist_km);
+        lv_obj_t *d = rotulo(c, &gb_font_34, COR_DESTAQUE, b);
+        lv_obj_align(d, LV_ALIGN_RIGHT_MID, 0, 0);
+        snprintf(b, sizeof b, "%s%s%s%s%s%s%s", (pk[i].flags & PK_MEU) ? "o meu park  " : "",
+                 (pk[i].flags & PK_COMUNID) ? "motoristas  " : "",
+                 (pk[i].flags & PK_WC) ? "WC  " : "", (pk[i].flags & PK_DUCHE) ? "duche  " : "",
+                 (pk[i].flags & PK_COMBUST) ? "combustível  " : "", (pk[i].flags & PK_RESTAUR) ? "restaurante  " : "",
+                 (pk[i].flags & PK_SEGURO) ? "pago/seguro" : "");
+        lv_obj_t *f = rotulo(c, &gb_font_18, COR_FRACO, b);
+        lv_obj_align(f, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    }
+}
+
+// ---------------------------------------------------------------- sobreposições (por cima de qualquer tela)
+static lv_obj_t *s_al, *s_al_tipo, *s_al_dist, *s_al_lim, *s_al_lim_txt;
+static lv_obj_t *s_pa, *s_pa_txt;          // camião parado: escolher atividade
+static lv_obj_t *s_pi;                     // jornada fechada a andar
+static lv_obj_t *s_pq;                     // radar móvel ainda está lá?
+static int64_t s_pa_fechado = -1;          // paragem cujo cartão já foi respondido
+static int64_t s_pi_ate = 0;
+
+static lv_obj_t *caixa_topo(int w, int h, lv_color_t borda)
+{
+    lv_obj_t *c = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(c);
+    lv_obj_set_size(c, w, h);
+    lv_obj_set_style_bg_color(c, COR_CARTAO, 0);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(c, borda, 0);
+    lv_obj_set_style_border_width(c, 3, 0);
+    lv_obj_set_style_radius(c, 18, 0);
+    lv_obj_set_style_pad_all(c, 14, 0);
+    lv_obj_set_style_shadow_width(c, 30, 0);
+    lv_obj_set_style_shadow_color(c, lv_color_black(), 0);
+    lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(c, LV_OBJ_FLAG_HIDDEN);
+    return c;
+}
+
+static void pa_escolha(lv_event_t *e)
+{
+    taco_ativ_t a = (taco_ativ_t)(uintptr_t)lv_event_get_user_data(e);
+    taco_definir_atividade(a);
+    taco_info_t t;
+    taco_info(&t);
+    s_pa_fechado = t.parado_desde;
+    lv_obj_add_flag(s_pa, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void pi_iniciar(lv_event_t *e) { (void)e; taco_iniciar_jornada(); lv_obj_add_flag(s_pi, LV_OBJ_FLAG_HIDDEN); }
+static void pi_nao(lv_event_t *e) { (void)e; s_pi_ate = esp_timer_get_time() + 30LL * 60 * 1000000; lv_obj_add_flag(s_pi, LV_OBJ_FLAG_HIDDEN); }
+static void pq_sim(lv_event_t *e) { (void)e; radar_responder(true); lv_obj_add_flag(s_pq, LV_OBJ_FLAG_HIDDEN); }
+static void pq_nao(lv_event_t *e) { (void)e; radar_responder(false); lv_obj_add_flag(s_pq, LV_OBJ_FLAG_HIDDEN); }
+
+static lv_obj_t *botao_cb(lv_obj_t *pai, const char *txt, int w, int h, lv_event_cb_t cb, uintptr_t dado)
+{
+    lv_obj_t *b = botao(pai, &gb_font_24, txt, w, h, cb);
+    lv_obj_remove_event_cb(b, cb);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, (void *)dado);
+    return b;
+}
+
+static void criar_sobreposicoes(void)
+{
+    // alerta de radar (em cima, ao centro)
+    s_al = caixa_topo(560, 120, COR_VERMELHO);
+    lv_obj_align(s_al, LV_ALIGN_TOP_MID, 0, 6);
+    lv_obj_set_style_bg_color(s_al, lv_color_hex(0x2A1416), 0);
+    lv_obj_clear_flag(s_al, LV_OBJ_FLAG_CLICKABLE);
+    s_al_tipo = rotulo(s_al, &gb_font_24, COR_TEXTO, "");
+    lv_obj_align(s_al_tipo, LV_ALIGN_TOP_LEFT, 0, 0);
+    s_al_dist = rotulo(s_al, &gb_font_56, COR_TEXTO, "");
+    lv_obj_align(s_al_dist, LV_ALIGN_BOTTOM_LEFT, 0, 8);
+    s_al_lim = lv_obj_create(s_al);
+    lv_obj_remove_style_all(s_al_lim);
+    lv_obj_set_size(s_al_lim, 90, 90);
+    lv_obj_align(s_al_lim, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_set_style_radius(s_al_lim, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_al_lim, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(s_al_lim, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_al_lim, COR_VERMELHO, 0);
+    lv_obj_set_style_border_width(s_al_lim, 10, 0);
+    s_al_lim_txt = rotulo(s_al_lim, &gb_font_34, lv_color_hex(0x111111), "");
+    lv_obj_center(s_al_lim_txt);
+
+    // camião parado (em baixo, à direita)
+    s_pa = caixa_topo(520, 150, COR_AMARELO);
+    lv_obj_align(s_pa, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
+    s_pa_txt = rotulo(s_pa, &gb_font_24, COR_TEXTO, "Camião parado: em martelo");
+    lv_obj_align(s_pa_txt, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_t *b = botao_cb(s_pa, "Pausa", 150, 64, pa_escolha, TACO_PAUSA);
+    lv_obj_set_style_bg_color(b, lv_color_hex(0x2B5C8A), 0);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    b = botao_cb(s_pa, "Martelo", 150, 64, pa_escolha, TACO_MARTELO);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_MID, 0, 0);
+    b = botao_cb(s_pa, "Carga", 150, 64, pa_escolha, TACO_CARGA);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+
+    // a andar com a jornada fechada
+    s_pi = caixa_topo(520, 150, COR_DESTAQUE);
+    lv_obj_align(s_pi, LV_ALIGN_BOTTOM_RIGHT, -10, -10);
+    lv_obj_t *t = rotulo(s_pi, &gb_font_24, COR_TEXTO, "A andar com a jornada fechada.\nIniciar a jornada?");
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
+    b = botao_cb(s_pi, "Agora não", 200, 60, pi_nao, 0);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    b = botao_cb(s_pi, "Iniciar", 200, 60, pi_iniciar, 0);
+    lv_obj_set_style_bg_color(b, COR_DESTAQUE, 0);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+
+    // radar móvel: ainda está lá?
+    s_pq = caixa_topo(520, 150, COR_AMARELO);
+    lv_obj_align(s_pq, LV_ALIGN_BOTTOM_LEFT, 10, -10);
+    t = rotulo(s_pq, &gb_font_24, COR_TEXTO, "Radar móvel: ainda está lá?");
+    lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 0);
+    b = botao_cb(s_pq, "Não", 200, 64, pq_nao, 0);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    b = botao_cb(s_pq, "Sim", 200, 64, pq_sim, 0);
+    lv_obj_set_style_bg_color(b, COR_DESTAQUE, 0);
+    lv_obj_align(b, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
+}
+
+static void mostrar(lv_obj_t *o, bool v)
+{
+    if (v) lv_obj_clear_flag(o, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+// ---------------------------------------------------------------- configurações: som e comunidade
+static lv_obj_t *s_cfg_sd;
+
+static void aviso_cb(lv_event_t *e)
+{
+    uint16_t id = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
+    if (id > 2) return;
+    g_cfg.aviso_modo = id;
+    config_guardar();
+    if (id == AVISO_VOZ) audio_falar1("avisos_voz_ligados");
+    else audio_bip();
+}
+static void voz_cb(lv_event_t *e)
+{
+    uint16_t id = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
+    if (id > 1) return;
+    g_cfg.voz = id;
+    config_guardar();
+    audio_falar1("avisos_voz_ligados");
+}
+static void com_cb(lv_event_t *e)
+{
+    uint16_t id = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
+    if (id > 1) return;
+    g_cfg.comunidade = id == 0;
+    config_guardar();
+}
+static lv_obj_t *s_cfg_vol;
+static void vol_cb(lv_event_t *e)
+{
+    g_cfg.volume = lv_slider_get_value(lv_event_get_target(e));
+    char b[8];
+    snprintf(b, sizeof b, "%d%%", g_cfg.volume);
+    lv_label_set_text(s_cfg_vol, b);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) { config_guardar(); audio_bip(); }
+}
+static void testar_cb(lv_event_t *e)
+{
+    (void)e;
+    const char *p[] = {"radar_fixo", "a_1000_metros", "limite_90"};
+    audio_falar(p, 3);
+}
+
+static lv_obj_t *escolha(lv_obj_t *c, const char **mapa, int sel, int w, lv_event_cb_t cb)
+{
+    lv_obj_t *bm = matriz(c, mapa, w, 60);
+    lv_btnmatrix_set_btn_ctrl_all(bm, LV_BTNMATRIX_CTRL_CHECKABLE);
+    lv_btnmatrix_set_one_checked(bm, true);
+    lv_btnmatrix_set_btn_ctrl(bm, sel, LV_BTNMATRIX_CTRL_CHECKED);
+    lv_obj_align(bm, LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_add_event_cb(bm, cb, LV_EVENT_VALUE_CHANGED, NULL);
+    return bm;
+}
+
+static void criar_config_extra(lv_obj_t *lista)
+{
+    static const char *av[] = {"Voz", "Bipe", "Mudo", ""};
+    lv_obj_t *c = linha(lista, 92, "Avisos", "Radares, velocidade e TacoGuard");
+    escolha(c, av, g_cfg.aviso_modo, 360, aviso_cb);
+
+    static const char *vz[] = {"Feminina", "Masculina", ""};
+    c = linha(lista, 92, "Voz", "Gravada no cartão SD");
+    escolha(c, vz, g_cfg.voz, 300, voz_cb);
+
+    c = linha(lista, 80, "Volume", NULL);
+    lv_obj_t *sl = lv_slider_create(c);
+    lv_obj_set_size(sl, 260, 20);
+    lv_obj_align(sl, LV_ALIGN_RIGHT_MID, -210, 0);
+    lv_slider_set_range(sl, 0, 100);
+    lv_slider_set_value(sl, g_cfg.volume, LV_ANIM_OFF);
+    lv_obj_set_ext_click_area(sl, 24);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(0x2A323B), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sl, COR_DESTAQUE, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sl, COR_TEXTO, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sl, 8, LV_PART_KNOB);
+    lv_obj_add_event_cb(sl, vol_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(sl, vol_cb, LV_EVENT_RELEASED, NULL);
+    s_cfg_vol = rotulo(c, &gb_font_24, COR_DESTAQUE, "");
+    lv_obj_align(s_cfg_vol, LV_ALIGN_RIGHT_MID, -136, 0);
+    char b[8];
+    snprintf(b, sizeof b, "%d%%", g_cfg.volume);
+    lv_label_set_text(s_cfg_vol, b);
+    lv_obj_t *bt = botao(c, &gb_font_24, "Testar", 120, 56, testar_cb);
+    lv_obj_align(bt, LV_ALIGN_RIGHT_MID, 0, 0);
+
+    static const char *cm[] = {"Ligada", "Desligada", ""};
+    c = linha(lista, 92, "Comunidade SpeedGuard", "Partilhar reportes e parks");
+    escolha(c, cm, g_cfg.comunidade ? 0 : 1, 300, com_cb);
+
+    c = linha(lista, 100, "Cartão SD", " ");
+    s_cfg_sd = lv_obj_get_child(c, 1);
+    lv_obj_set_width(s_cfg_sd, 720);
+    lv_label_set_long_mode(s_cfg_sd, LV_LABEL_LONG_DOT);
+}
+
+// ---------------------------------------------------------------- atualização (2x por segundo)
+static void atualizar_extra(lv_timer_t *tm)
+{
+    (void)tm;
+    char b[320], x[16];
+    taco_info_t t;
+    taco_info(&t);
+    lv_obj_t *ativa = lv_scr_act();
+
+    // cartão TacoGuard no painel
+    if (!t.aberta) {
+        lv_label_set_text(s_pn_taco_val, "Jornada fechada");
+        lv_obj_set_style_text_color(s_pn_taco_val, COR_FRACO, 0);
+        lv_label_set_text(s_pn_taco_tit, "TacoGuard  •  tocar para abrir");
+    } else {
+        fmt_hm(x, sizeof x, t.pode_conduzir);
+        snprintf(b, sizeof b, "%s  •  pode %s", ativ_txt(t.atividade), x);
+        lv_label_set_text(s_pn_taco_val, b);
+        lv_obj_set_style_text_color(s_pn_taco_val, ativ_cor(t.atividade), 0);
+        fmt_hm(x, sizeof x, t.falta_pausa);
+        snprintf(b, sizeof b, "TacoGuard  •  pausa em %s", x);
+        lv_label_set_text(s_pn_taco_tit, b);
+    }
+    if (ativa == s_taco) atualizar_taco_tela(&t);
+
+    // cartão SpeedGuard no painel: próximo park
+    static int conta = 0;
+    if ((conta++ % 4) == 0) {
+        park_frente_t pk[1];
+        if (radar_parks(pk, 1) == 1) {
+            snprintf(b, sizeof b, "%.1f km  •  %s", pk[0].dist_km, pk[0].nome);
+            lv_label_set_text(s_pn_rad_val, b);
+        } else {
+            radar_base_t rb;
+            radar_base(&rb);
+            lv_label_set_text(s_pn_rad_val, rb.radares || rb.parks ? "Sem parks à frente" : rb.origem);
+        }
+        if (ativa == s_radar && !lv_obj_has_flag(s_rg_pn[1], LV_OBJ_FLAG_HIDDEN)) atualizar_parks_lista();
+        if (ativa == s_radar && !lv_obj_has_flag(s_rg_pn[2], LV_OBJ_FLAG_HIDDEN)) {
+            radar_base_t rb;
+            radar_base(&rb);
+            snprintf(b, sizeof b,
+                     "%s\n\nRadares perto: %d\nAvisos da comunidade: %d\nParks perto: %d\nPedaços da base: %d\n"
+                     "Reportes à espera de Wi-Fi: %d\n\nVozes: %s",
+                     rb.origem, rb.radares, rb.avisos, rb.parks, rb.tiles, rb.pendentes,
+                     audio_tem_vozes() ? audio_pasta_vozes() : "sem vozes no cartão (só bipe)");
+            lv_label_set_text(s_rg_base, b);
+        }
+        if (s_cfg_sd) {
+            if (sdcard_montado())
+                snprintf(b, sizeof b, "%lu MB  •  vozes: %s", (unsigned long)sdcard_mb(),
+                         audio_tem_vozes() ? "sim" : "não (copie a pasta GuardBox_vozes)");
+            else
+                snprintf(b, sizeof b, "Sem cartão (a base de radares vem pela internet)");
+            lv_label_set_text(s_cfg_sd, b);
+        }
+    }
+    if (s_rg_msg_ate && esp_timer_get_time() > s_rg_msg_ate) {
+        s_rg_msg_ate = 0;
+        lv_label_set_text(s_rg_msg, "");
+    }
+
+    // alerta de radar
+    radar_alerta_t a;
+    radar_alerta(&a);
+    mostrar(s_al, a.ativo);
+    if (a.ativo) {
+        snprintf(b, sizeof b, "%s%s", radar_tipo_txt[a.tipo], a.comunidade ? "  •  motoristas" : "");
+        lv_label_set_text(s_al_tipo, b);
+        if (a.dist >= 1000) snprintf(b, sizeof b, "%.1f km", a.dist / 1000.0f);
+        else snprintf(b, sizeof b, "%d m", (a.dist / 10) * 10);
+        lv_label_set_text(s_al_dist, b);
+        bool aviso = RT_E_AVISO(a.tipo);
+        lv_obj_set_style_border_color(s_al, aviso ? COR_AMARELO : COR_VERMELHO, 0);
+        if (a.limite > 0 && !aviso) {
+            snprintf(b, sizeof b, "%d", a.limite);
+            lv_label_set_text(s_al_lim_txt, b);
+            lv_obj_clear_flag(s_al_lim, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_al_lim, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+
+    // camião parado com a jornada aberta: escolher pausa/martelo/carga
+    bool ver_pa = t.aberta && t.parado && t.parado_desde != s_pa_fechado && t.atividade == TACO_MARTELO;
+    if (ver_pa) {
+        fmt_hm(x, sizeof x, (int32_t)(t.agora - t.parado_desde));
+        snprintf(b, sizeof b, "Camião parado há %s: em martelo", x);
+        lv_label_set_text(s_pa_txt, b);
+    }
+    if (t.aberta && !t.parado) s_pa_fechado = -1;
+    mostrar(s_pa, ver_pa);
+
+    // a andar com a jornada fechada
+    mostrar(s_pi, t.pede_inicio && t.tem_hora && esp_timer_get_time() > s_pi_ate && !ver_pa);
+
+    // radar móvel: ainda está lá?
+    mostrar(s_pq, radar_pergunta_ativa());
 }
 
 // ---------------------------------------------------------------- abertura
@@ -870,6 +1820,10 @@ void ui_start(const char *versao)
     criar_painel();
     criar_config();
     criar_caixa_ota();
+    criar_taco();
+    criar_radar();
+    criar_sobreposicoes();
     lv_timer_create(atualizar_estados, 300, NULL);
+    lv_timer_create(atualizar_extra, 500, NULL);
     criar_abertura();
 }

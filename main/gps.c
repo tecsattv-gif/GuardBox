@@ -348,3 +348,26 @@ double gps_distance_m(double lat1, double lon1, double lat2, double lon2)
                cos(lat1 * d2r) * cos(lat2 * d2r) * sin(dlon / 2) * sin(dlon / 2);
     return 2 * R * atan2(sqrt(a), sqrt(1 - a));
 }
+
+// hora UTC do GPS em segundos desde 1970 (0 se o GPS ainda não tem data)
+int64_t gps_utc(const gps_data_t *g)
+{
+    if (g->year < 2020 || g->month < 1 || g->month > 12 || g->day < 1) return 0;
+    int y = g->year, m = g->month, d = g->day;
+    y -= m <= 2;
+    int era = y / 400;
+    unsigned yoe = (unsigned)(y - era * 400);
+    unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    int64_t dias = (int64_t)era * 146097 + (int64_t)doe - 719468;
+    return dias * 86400 + g->hour * 3600 + g->min * 60 + g->sec;
+}
+
+double gps_rumo(double lat1, double lon1, double lat2, double lon2)
+{
+    double p1 = lat1 * M_PI / 180, p2 = lat2 * M_PI / 180, dl = (lon2 - lon1) * M_PI / 180;
+    double y = sin(dl) * cos(p2);
+    double x = cos(p1) * sin(p2) - sin(p1) * cos(p2) * cos(dl);
+    double b = atan2(y, x) * 180 / M_PI;
+    return b < 0 ? b + 360 : b;
+}

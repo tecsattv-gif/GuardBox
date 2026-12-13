@@ -27,3 +27,9 @@ void gps_get(gps_data_t *out);
 
 // Distancia em metros entre dois pontos (haversine).
 double gps_distance_m(double lat1, double lon1, double lat2, double lon2);
+
+// hora UTC do GPS em segundos desde 1970 (0 se ainda sem data)
+int64_t gps_utc(const gps_data_t *g);
+
+// rumo (graus, 0 = norte) de 1 para 2
+double gps_rumo(double lat1, double lon1, double lat2, double lon2);
