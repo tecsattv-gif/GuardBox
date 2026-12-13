@@ -508,7 +508,7 @@ static void criar_config(void)
     lv_obj_set_flex_flow(lista, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(lista, 10, 0);
     lv_obj_set_style_pad_left(lista, 12, 0);
-    lv_obj_set_style_pad_bottom(lista, 14, 0);
+    lv_obj_set_style_pad_bottom(lista, 44, 0);   // o fundo do ecrã fica escondido pela moldura
     lv_obj_set_scroll_dir(lista, LV_DIR_VER);
 
     // 1) limite
@@ -988,7 +988,7 @@ static lv_obj_t *lista_rola(lv_obj_t *tela, int h)
     lv_obj_set_flex_flow(l, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(l, 10, 0);
     lv_obj_set_style_pad_left(l, 12, 0);
-    lv_obj_set_style_pad_bottom(l, 14, 0);
+    lv_obj_set_style_pad_bottom(l, 44, 0);   // o fundo do ecrã fica escondido pela moldura
     lv_obj_set_scroll_dir(l, LV_DIR_VER);
     return l;
 }
@@ -1140,6 +1140,9 @@ static void criar_taco(void)
     s_tg_cont_bar = barra(c, COR_DESTAQUE);
     lv_obj_align(s_tg_cont_bar, LV_ALIGN_TOP_RIGHT, 0, 30);
     s_tg_cont_sub = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_set_width(s_tg_cont_sub, 560);
+    lv_obj_set_style_text_align(s_tg_cont_sub, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(s_tg_cont_sub, LV_LABEL_LONG_DOT);
     lv_obj_align(s_tg_cont_sub, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
 
     // hoje
@@ -1149,6 +1152,9 @@ static void criar_taco(void)
     s_tg_dia_bar = barra(c, COR_DESTAQUE);
     lv_obj_align(s_tg_dia_bar, LV_ALIGN_TOP_RIGHT, 0, 30);
     s_tg_dia_sub = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_set_width(s_tg_dia_sub, 560);
+    lv_obj_set_style_text_align(s_tg_dia_sub, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(s_tg_dia_sub, LV_LABEL_LONG_DOT);
     lv_obj_align(s_tg_dia_sub, LV_ALIGN_BOTTOM_RIGHT, 0, 0);
 
     // amplitude
@@ -1271,7 +1277,7 @@ static void atualizar_taco_tela(const taco_info_t *t)
     bar_val(s_tg_dia_bar, t->cond_dia, t->lim_dia, COR_DESTAQUE);
     fmt_hm(y, sizeof y, t->trab_dia);
     fmt_hm(z, sizeof z, t->pausa_dia);
-    snprintf(b, sizeof b, "martelo %s  •  pausas %s  •  10 h: %d esta semana", y, z, t->ext_disp);
+    snprintf(b, sizeof b, "martelo %s  •  pausas %s  •  10 h extra: %d", y, z, t->ext_disp);
     lv_label_set_text(s_tg_dia_sub, b);
 
     if (t->aberta) {
