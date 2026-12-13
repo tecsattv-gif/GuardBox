@@ -19,8 +19,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs.h"
-#include "esp_spiffs.h"
-#include <stdio.h>
+#include "esp_partition.h"
 
 #include "audio.h"
 #include "config.h"
@@ -33,7 +32,10 @@ static const char *TAG = "taco";
 #define MAX_HIST 28
 #define MAGIC 0x54414331u   // "TAC1"
 #define MAX_EV 160
-#define DADOS "/dados"        // partição "storage" (SPIFFS): registo de cada jornada
+// registo de cada jornada: um setor de 4 KB por jornada na partição "storage",
+// gravado diretamente (sem sistema de ficheiros: não há formatação no arranque)
+#define SETOR 4096
+#define REG_MAGIC 0x4A524E31u   // "JRN1"
 
 typedef struct {
     uint32_t magic;
@@ -52,7 +54,13 @@ static int s_nhist = 0;
 static SemaphoreHandle_t s_mx;
 static taco_evento_t s_ev[MAX_EV];   // registo da jornada aberta
 static int s_nev = 0;
-static bool s_fs_ok = false;
+static const esp_partition_t *s_part = NULL;
+
+typedef struct {
+    uint32_t magic;
+    uint32_t n;
+    int64_t inicio;
+} reg_cab_t;
 
 // detecção de movimento
 static int s_andando_s = 0, s_parado_s = 0;
@@ -98,11 +106,6 @@ static void carregar(void)
 }
 
 // ------------------------------------------------------------------ registo da jornada
-static void ficheiro(char *b, size_t n, int64_t inicio)
-{
-    snprintf(b, n, DADOS "/j%lld.bin", (long long)inicio);
-}
-
 static void ev_add(uint8_t tipo, int64_t quando)
 {
     if (!s.aberta) return;
@@ -129,50 +132,66 @@ static void ev_add(uint8_t tipo, int64_t quando)
     s_nev++;
 }
 
+static int ev_slots(void)
+{
+    if (!s_part) return 0;
+    int n = (int)(s_part->size / SETOR);
+    return n < MAX_HIST ? n : MAX_HIST;
+}
+
+// setor da jornada <inicio> (-1 = não há)
+static int ev_slot_de(int64_t inicio)
+{
+    for (int i = 0; i < ev_slots(); i++) {
+        reg_cab_t c;
+        if (esp_partition_read(s_part, (size_t)i * SETOR, &c, sizeof c) == ESP_OK &&
+            c.magic == REG_MAGIC && c.inicio == inicio) return i;
+    }
+    return -1;
+}
+
 static void ev_gravar(int64_t inicio)
 {
-    if (!s_fs_ok || s_nev == 0) return;
-    char f[40];
-    ficheiro(f, sizeof f, inicio);
-    FILE *fp = fopen(f, "wb");
-    if (!fp) { ESP_LOGW(TAG, "nao consegui gravar %s", f); return; }
-    fwrite(s_ev, sizeof(taco_evento_t), s_nev, fp);
-    fclose(fp);
+    if (!s_part || s_nev == 0) return;
+    int slot = ev_slot_de(inicio);
+    if (slot < 0) {   // setor vazio, ou o da jornada mais antiga
+        int64_t mais_antiga = INT64_MAX;
+        for (int i = 0; i < ev_slots(); i++) {
+            reg_cab_t c;
+            if (esp_partition_read(s_part, (size_t)i * SETOR, &c, sizeof c) != ESP_OK) continue;
+            if (c.magic != REG_MAGIC) { slot = i; break; }
+            if (c.inicio < mais_antiga) { mais_antiga = c.inicio; slot = i; }
+        }
+    }
+    if (slot < 0) return;
+    static uint8_t buf[sizeof(reg_cab_t) + sizeof(taco_evento_t) * MAX_EV];
+    reg_cab_t c = {.magic = REG_MAGIC, .n = (uint32_t)s_nev, .inicio = inicio};
+    memcpy(buf, &c, sizeof c);
+    memcpy(buf + sizeof c, s_ev, sizeof(taco_evento_t) * s_nev);
+    size_t tam = (sizeof c + sizeof(taco_evento_t) * s_nev + 15) & ~15u;
+    if (esp_partition_erase_range(s_part, (size_t)slot * SETOR, SETOR) != ESP_OK ||
+        esp_partition_write(s_part, (size_t)slot * SETOR, buf, tam) != ESP_OK)
+        ESP_LOGW(TAG, "nao consegui gravar o registo da jornada");
 }
 
 static int ev_ler(int64_t inicio, taco_evento_t *out, int max)
 {
-    if (!s_fs_ok) return 0;
-    char f[40];
-    ficheiro(f, sizeof f, inicio);
-    FILE *fp = fopen(f, "rb");
-    if (!fp) return 0;
-    int n = (int)fread(out, sizeof(taco_evento_t), max, fp);
-    fclose(fp);
+    int slot = ev_slot_de(inicio);
+    if (slot < 0) return 0;
+    reg_cab_t c;
+    esp_partition_read(s_part, (size_t)slot * SETOR, &c, sizeof c);
+    int n = (int)c.n;
+    if (n > max) n = max;
+    if (n > MAX_EV) n = MAX_EV;
+    if (n < 0) n = 0;
+    if (esp_partition_read(s_part, (size_t)slot * SETOR + sizeof c, out, sizeof(taco_evento_t) * n) != ESP_OK) return 0;
     return n;
 }
 
 static void ev_apagar(int64_t inicio)
 {
-    if (!s_fs_ok) return;
-    char f[40];
-    ficheiro(f, sizeof f, inicio);
-    remove(f);
-}
-
-static void montar_dados(void *arg)
-{
-    (void)arg;
-    esp_vfs_spiffs_conf_t c = {
-        .base_path = DADOS, .partition_label = "storage",
-        .max_files = 3, .format_if_mount_failed = true,
-    };
-    esp_err_t e = esp_vfs_spiffs_register(&c);
-    xSemaphoreTake(s_mx, portMAX_DELAY);
-    s_fs_ok = e == ESP_OK;
-    xSemaphoreGive(s_mx);
-    ESP_LOGI(TAG, "registo das jornadas: %s", s_fs_ok ? "ok" : esp_err_to_name(e));
-    vTaskDelete(NULL);
+    int slot = ev_slot_de(inicio);
+    if (slot >= 0) esp_partition_erase_range(s_part, (size_t)slot * SETOR, SETOR);
 }
 
 // ------------------------------------------------------------------ regras
@@ -372,7 +391,8 @@ void taco_iniciar(void)
 {
     s_mx = xSemaphoreCreateMutex();
     carregar();
-    xTaskCreate(montar_dados, "taco_fs", 4096, NULL, 2, NULL);   // a 1.ª vez formata (demora)
+    s_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
+    ESP_LOGI(TAG, "registo das jornadas: %s", s_part ? "ok" : "sem particao storage");
     xTaskCreate(tarefa, "taco", 4096, NULL, 4, NULL);
 }
 
