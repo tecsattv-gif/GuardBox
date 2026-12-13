@@ -1,0 +1,15 @@
+name: Decodificar erro
+on:
+  push:
+    branches: [diag]
+jobs:
+  decode:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.4
+          target: esp32p4
+          command: |
+            idf.py reconfigure > /tmp/r.log 2>&1 ; echo "=== PREPARE"; python -m idf_component_manager.prepare_components --project_dir=. --lock_path=dependencies.lock --sdkconfig_json_file=build/config/sdkconfig.json --interface_version=5 prepare_dependencies --local_components_list_file=build/local_components_list.temp.yml --managed_components_list_file=/tmp/m.cmake --use_sdk_json=TRUE 2>&1 | grep -v NOTICE ; echo "=== JSON"; grep -o '"ESP_HOSTED[A-Z_]*MANIFEST": [a-z]*' build/config/sdkconfig.json
