@@ -38,6 +38,7 @@ LV_FONT_DECLARE(gb_font_speed);
 #define NOITE_FIM    7
 static bool s_noite = false;
 static void aplicar_brilho(void);
+static lv_obj_t *escolha(lv_obj_t *c, const char **mapa, int sel, int w, lv_event_cb_t cb);
 
 #define VEL_MAX_ARCO  130
 
