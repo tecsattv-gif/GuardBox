@@ -27,7 +27,7 @@
 static const char *TAG = "taco";
 
 #define H(x) ((int32_t)((x) * 3600))
-#define MIN(x) ((int32_t)((x) * 60))
+#define MINUTOS(x) ((int32_t)((x) * 60))
 #define MAX_HIST 28
 #define MAGIC 0x54414331u   // "TAC1"
 
@@ -116,7 +116,7 @@ static void fim_segmento(int64_t agora)
 {
     if (s.atividade == TACO_PAUSA) {
         int32_t seg = (int32_t)(agora - s.inicio_ativ);
-        if (!s_reset_neste_seg && seg >= MIN(15)) s.split15 = 1;
+        if (!s_reset_neste_seg && seg >= MINUTOS(15)) s.split15 = 1;
     }
     s_reset_neste_seg = false;
 }
@@ -152,7 +152,7 @@ static void contar(int64_t dt, int64_t agora, float v_kmh)
             s.pausa_dia += dt;
             int32_t seg = (int32_t)(agora - s.inicio_ativ);
             if (!s_reset_neste_seg && s.cond_cont > 0 &&
-                (seg >= MIN(45) || (s.split15 && seg >= MIN(30)))) {
+                (seg >= MINUTOS(45) || (s.split15 && seg >= MINUTOS(30)))) {
                 pausa_valida();
                 s_reset_neste_seg = true;
                 audio_falar1("pausa_completa");
@@ -183,7 +183,7 @@ static void avisos(int64_t agora)
         }
     }
     int64_t fim = s.inicio + (s.red_usados < 3 ? H(15) : H(13));
-    if (agora >= fim - MIN(30) && agora < fim && !(s.avisos & AV_AMP)) {
+    if (agora >= fim - MINUTOS(30) && agora < fim && !(s.avisos & AV_AMP)) {
         s.avisos |= AV_AMP;
         audio_falar1("fim_jornada_30_minutos");
     }

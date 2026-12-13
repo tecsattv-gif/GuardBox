@@ -645,7 +645,7 @@ static void verificar_alertas(void)
     xSemaphoreTake(s_mx, portMAX_DELAY);
     for (int i = 0; i < s_nrad; i++) {
         const rad_t *r = &s_rad[i];
-        if (fabsf(r->lat - g.lat) > 0.015f || fabsf(r->lon - g.lon) > 0.025f) continue;
+        if (fabs(r->lat - g.lat) > 0.015f || fabs(r->lon - g.lon) > 0.025f) continue;
         float d;
         if (!a_frente(g.lat, g.lon, rumo, r->lat, r->lon, r->td, r->rb, r->mao_unica, &d, 30)) continue;
         if (s_passou_ate > us && gps_distance_m(r->lat, r->lon, s_passou_lat, s_passou_lon) < 5) continue;
@@ -744,7 +744,7 @@ int radar_parks(park_frente_t *out, int max)
     xSemaphoreTake(s_mx, portMAX_DELAY);
     for (int i = 0; i < s_npark && n < 400; i++) {
         const park_t *p = &s_park[i];
-        if (fabsf(p->lat - g.lat) > 1.0f || fabsf(p->lon - g.lon) > 1.5f) continue;
+        if (fabs(p->lat - g.lat) > 1.0f || fabs(p->lon - g.lon) > 1.5f) continue;
         float d;
         if (anda) {
             if (!a_frente(g.lat, g.lon, g.course_deg, p->lat, p->lon, -1, p->rb, p->mao_unica, &d, 800)) continue;
