@@ -993,7 +993,7 @@ static void atualizar_ponte_tela(const ponte_info_t *p)
         {"PIN", "Escreva o PIN do tacógrafo"}, {"LIGADO", "Ligado ao tacógrafo"},
         {"SEMALVO", "Tacógrafo não encontrado"}, {"ERRO", "Sem ligação ao tacógrafo"},
     };
-    char b[300];
+    char b[420];
     if (!p->presente) {
         lv_label_set_text(s_tg_bt, "Ponte não responde");
         lv_obj_set_style_text_color(s_tg_bt, COR_FRACO, 0);
@@ -1011,6 +1011,14 @@ static void atualizar_ponte_tela(const ponte_info_t *p)
     int n = snprintf(b, sizeof b, "%s%sponte v%s  •  %lu bytes recebidos",
                      p->detalhe, p->detalhe[0] ? "  •  " : "", p->versao[0] ? p->versao : "?",
                      (unsigned long)p->bytes);
+    if (n < (int)sizeof b) {
+        const char *w = !strcmp(p->wifi, "LIGADO") ? "ligado" : !strcmp(p->wifi, "LIGANDO") ? "a ligar" :
+                        !strcmp(p->wifi, "FALHOU") ? "não liga" : "sem rede";
+        n += snprintf(b + n, sizeof b - n, "\nWi-Fi da ponte: %s%s%s%s%s", w,
+                      p->wifi_ssid[0] ? " (" : "", p->wifi_ssid, p->wifi_ssid[0] ? ")" : "",
+                      p->ota[0] ? "  •  " : "");
+        if (p->ota[0] && n < (int)sizeof b) n += snprintf(b + n, sizeof b - n, "%s", p->ota);
+    }
     if (p->numero[0] && n < (int)sizeof b)
         n += snprintf(b + n, sizeof b - n, "\nNúmero: %s", p->numero);
     if (p->vistos[0] && strcmp(p->estado, "LIGADO") && n < (int)sizeof b)
@@ -1095,7 +1103,7 @@ static void criar_taco(void)
     lv_obj_align(s_tg_2sem_bar, LV_ALIGN_BOTTOM_RIGHT, 0, -6);
 
     // ponte Bluetooth do tacógrafo
-    c = cartao_l(l, 200, "Tacógrafo por Bluetooth (ponte ESP32)");
+    c = cartao_l(l, 220, "Ponte ESP32: tacógrafo por Bluetooth e Wi-Fi");
     s_tg_bt = rotulo(c, &gb_font_24, COR_FRACO, "Ponte não responde");
     lv_obj_set_width(s_tg_bt, 480);
     lv_label_set_long_mode(s_tg_bt, LV_LABEL_LONG_DOT);

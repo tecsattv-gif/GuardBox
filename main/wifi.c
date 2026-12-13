@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs.h"
+#include "ponte.h"
 
 static const char *TAG = "wifi";
 
@@ -206,6 +207,7 @@ static void iniciar_task(void *arg)
 void wifi_iniciar(void)
 {
     ler_nvs();
+    if (s_ssid[0]) ponte_wifi_config(s_ssid, s_pass, false);   // a ponte usa a mesma rede
     const esp_timer_create_args_t t = {.callback = retry_cb, .name = "wifi_retry"};
     esp_timer_create(&t, &s_retry);
     // o arranque do C6 pode demorar uns segundos: faz-se numa tarefa à parte
@@ -214,7 +216,8 @@ void wifi_iniciar(void)
 
 bool wifi_procurar(void)
 {
-    if (!s_pronto || s_a_procurar) return false;
+    bool ponte = ponte_wifi_procurar();     // a ponte procura também (o C6 não apanha redes)
+    if (!s_pronto || s_a_procurar) return ponte;
     if (s_estado == WIFI_A_LIGAR || s_estado == WIFI_FALHOU) esp_wifi_disconnect();
     esp_timer_stop(s_retry);
     s_tentativa = 0;
@@ -223,19 +226,31 @@ bool wifi_procurar(void)
         char t[64];
         snprintf(t, sizeof t, "procura falhou: %s", esp_err_to_name(e));
         diag(t);
-        return false;
+        return ponte;
     }
     diag("a procurar…");
     s_a_procurar = true;
     return true;
 }
 
-bool wifi_a_procurar(void) { return s_a_procurar; }
+bool wifi_a_procurar(void) { return s_a_procurar || ponte_wifi_a_procurar(); }
 
 int wifi_resultados(wifi_rede_t *out, int max)
 {
     int n = s_n_redes < max ? s_n_redes : max;
     memcpy(out, s_redes, n * sizeof(wifi_rede_t));
+    // junta as redes que a ponte vê (sem repetir)
+    ponte_rede_t pr[WIFI_MAX_REDES];
+    int k = ponte_wifi_resultados(pr, WIFI_MAX_REDES);
+    for (int i = 0; i < k && n < max; i++) {
+        bool rep = false;
+        for (int j = 0; j < n; j++) if (!strcmp(out[j].ssid, pr[i].ssid)) rep = true;
+        if (rep) continue;
+        snprintf(out[n].ssid, sizeof out[n].ssid, "%s", pr[i].ssid);
+        out[n].rssi = pr[i].rssi;
+        out[n].protegida = pr[i].protegida;
+        n++;
+    }
     return n;
 }
 
@@ -246,6 +261,7 @@ void wifi_ligar(const char *ssid, const char *pass)
     strncpy(s_pass, pass ? pass : "", sizeof s_pass - 1);
     s_pass[sizeof s_pass - 1] = 0;
     guardar_nvs();
+    ponte_wifi_config(s_ssid, s_pass, true);
     aplicar_e_ligar();
 }
 
@@ -254,21 +270,63 @@ void wifi_esquecer(void)
     s_ssid[0] = 0;
     s_pass[0] = 0;
     guardar_nvs();
+    ponte_wifi_config("", "", true);
     if (s_pronto) esp_wifi_disconnect();
     s_estado = WIFI_DESLIGADO;
 }
 
-wifi_estado_t wifi_estado(void) { return s_estado; }
+// o melhor dos dois: Wi-Fi próprio (C6) ou Wi-Fi da ponte
+static int nivel(wifi_estado_t e)
+{
+    switch (e) {
+    case WIFI_LIGADO: return 4;
+    case WIFI_A_LIGAR: return 3;
+    case WIFI_FALHOU: return 2;
+    case WIFI_DESLIGADO: return 1;
+    default: return 0;
+    }
+}
+
+static wifi_estado_t estado_ponte(void)
+{
+    ponte_info_t i;
+    ponte_info(&i);
+    if (!i.presente || !i.wifi[0]) return WIFI_ERRO_CHIP;
+    if (!strcmp(i.wifi, "LIGADO")) return WIFI_LIGADO;
+    if (!strcmp(i.wifi, "LIGANDO")) return WIFI_A_LIGAR;
+    if (!strcmp(i.wifi, "FALHOU")) return WIFI_FALHOU;
+    return WIFI_DESLIGADO;
+}
+
+wifi_estado_t wifi_estado(void)
+{
+    wifi_estado_t p = estado_ponte();
+    return nivel(p) > nivel(s_estado) ? p : s_estado;
+}
+
+bool wifi_proprio_ligado(void) { return s_estado == WIFI_LIGADO; }
 const char *wifi_ssid(void) { return s_ssid; }
 
 int8_t wifi_rssi(void)
 {
     wifi_ap_record_t ap;
     if (s_estado == WIFI_LIGADO && esp_wifi_sta_get_ap_info(&ap) == ESP_OK) return ap.rssi;
+    if (ponte_wifi_ligado()) return ponte_wifi_rssi();
     return 0;
 }
 
-const char *wifi_diag(void) { return s_diag; }
+const char *wifi_diag(void)
+{
+    static char t[240];
+    ponte_info_t i;
+    ponte_info(&i);
+    const char *pw = !i.presente ? "sem resposta" :
+                     !strcmp(i.wifi, "LIGADO") ? "ligada" :
+                     !strcmp(i.wifi, "LIGANDO") ? "a ligar" :
+                     !strcmp(i.wifi, "FALHOU") ? "não liga (senha ou rede?)" : "sem rede";
+    snprintf(t, sizeof t, "%s  |  Wi-Fi da ponte: %s", s_diag, pw);
+    return t;
+}
 
 // o arranque do chip Wi-Fi terminou (bem ou mal)
 bool wifi_arranque_terminado(void) { return s_pronto || s_estado == WIFI_ERRO_CHIP; }

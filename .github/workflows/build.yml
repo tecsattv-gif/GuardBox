@@ -38,7 +38,7 @@ jobs:
           target: esp32
           path: ponte
           command: |
-            idf.py build && cd build && esptool.py --chip esp32 merge_bin -o ../../build/guardbox-ponte-completo.bin @flash_args
+            idf.py build && cp build/guardbox-ponte.bin ../build/ && cd build && esptool.py --chip esp32 merge_bin -o ../../build/guardbox-ponte-completo.bin @flash_args
 
       - name: Publicar arquivos
         uses: actions/upload-artifact@v4
@@ -49,6 +49,7 @@ jobs:
             build/guardbox.bin
             build/teste-luz.bin
             build/guardbox-ponte-completo.bin
+            build/guardbox-ponte.bin
 
       - name: Ler versão
         if: github.ref == 'refs/heads/main'
@@ -67,3 +68,4 @@ jobs:
             build/guardbox-completo.bin
             build/teste-luz.bin
             build/guardbox-ponte-completo.bin
+            build/guardbox-ponte.bin

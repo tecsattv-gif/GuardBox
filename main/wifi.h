@@ -25,7 +25,8 @@ bool wifi_a_procurar(void);
 int  wifi_resultados(wifi_rede_t *out, int max);   // redes encontradas na última procura
 void wifi_ligar(const char *ssid, const char *pass);   // guarda e liga
 void wifi_esquecer(void);
-wifi_estado_t wifi_estado(void);
+wifi_estado_t wifi_estado(void);          // ligado pelo Wi-Fi próprio OU pelo da ponte
+bool wifi_proprio_ligado(void);           // só o Wi-Fi do ESP32-C6
 const char *wifi_ssid(void);                  // rede guardada ("" se nenhuma)
 int8_t wifi_rssi(void);
 bool wifi_arranque_terminado(void);          // o C6 já arrancou (ou falhou)

@@ -10,14 +10,63 @@
 #include "esp_log.h"
 
 #include "wifi.h"
+#include "ponte.h"
 
 static const char *TAG = "net";
+
+// ---- pelo Wi-Fi da ponte (ESP32-WROOM-32D), quando o do C6 não está ligado
+typedef struct {
+    char *b;
+    size_t n, cap, max;
+} acumula_t;
+
+static bool acumular(void *ctx, const uint8_t *d, size_t n)
+{
+    acumula_t *a = ctx;
+    if (!a->b) return true;                 // só o código HTTP interessa
+    if (a->n + n > a->cap) {
+        if (a->cap >= a->max) return false;
+        size_t nc = a->cap * 2;
+        while (nc < a->n + n) nc *= 2;
+        if (nc > a->max) nc = a->max;
+        if (a->n + n > nc) return false;
+        char *nb = heap_caps_realloc(a->b, nc + 1, MALLOC_CAP_SPIRAM);
+        if (!nb) return false;
+        a->b = nb;
+        a->cap = nc;
+    }
+    memcpy(a->b + a->n, d, n);
+    a->n += n;
+    return true;
+}
+
+static int net_http_ponte(const char *metodo, const char *url, const char *corpo, char **resp, size_t *len, size_t max)
+{
+    acumula_t a = {0};
+    if (resp) {
+        a.cap = 16 * 1024 < max ? 16 * 1024 : max;
+        a.max = max;
+        a.b = heap_caps_malloc(a.cap + 1, MALLOC_CAP_SPIRAM);
+        if (!a.b) return -1;
+    }
+    int st = ponte_http(metodo, url, corpo, acumular, &a, NULL);
+    if (resp) {
+        if (st < 0) {
+            free(a.b);
+        } else {
+            a.b[a.n] = 0;
+            *resp = a.b;
+            if (len) *len = a.n;
+        }
+    }
+    return st;
+}
 
 int net_http(const char *metodo, const char *url, const char *corpo, char **resp, size_t *len, size_t max)
 {
     if (resp) *resp = NULL;
     if (len) *len = 0;
-    if (wifi_estado() != WIFI_LIGADO) return -1;
+    if (!wifi_proprio_ligado()) return net_http_ponte(metodo, url, corpo, resp, len, max);
     esp_http_client_config_t cfg = {
         .url = url,
         .crt_bundle_attach = esp_crt_bundle_attach,

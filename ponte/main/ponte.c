@@ -27,6 +27,9 @@
 //     $GB,ESQ                        esquecer o tacógrafo emparelhado
 //     $GB,ENV,<hex>                  mandar estes bytes ao tacógrafo
 //     $GB,PROC                       procurar de novo agora
+//
+// Desde a 0.2.0 a ponte também dá internet à placa grande pelo Wi-Fi
+// (ver rede.c) e os fios andam a 921600 baud.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -46,14 +49,14 @@
 #include "esp_bt_device.h"
 #include "esp_gap_bt_api.h"
 #include "esp_spp_api.h"
+#include "comum.h"
 
-#define PONTE_VERSAO  "0.1.0"
 #define TAG           "ponte"
 
 #define PLACA_UART    UART_NUM_2
 #define PLACA_TX      17
 #define PLACA_RX      16
-#define PLACA_BAUD    115200
+#define PLACA_BAUD    921600   // rápido: a internet da placa grande também passa aqui
 
 typedef enum { E_INICIO, E_PROCURA, E_LIGANDO, E_PIN, E_LIGADO, E_SEMALVO, E_ERRO } estado_t;
 static const char *EST_TXT[] = {"INICIO", "PROCURA", "LIGANDO", "PIN", "LIGADO", "SEMALVO", "ERRO"};
@@ -74,7 +77,15 @@ static SemaphoreHandle_t s_tx_mutex;
 
 // ------------------------------------------------------------------ util
 
-static void placa_linha(const char *fmt, ...)
+void placa_escrever(const char *txt, size_t n)
+{
+    xSemaphoreTake(s_tx_mutex, portMAX_DELAY);
+    uart_write_bytes(PLACA_UART, txt, n);
+    uart_write_bytes(PLACA_UART, "\n", 1);
+    xSemaphoreGive(s_tx_mutex);
+}
+
+void placa_linha(const char *fmt, ...)
 {
     char b[300];
     va_list ap;
@@ -389,6 +400,7 @@ static int hex_val(char c)
 static void comando(char *l)
 {
     if (strncmp(l, "$GB,", 4) != 0) return;
+    if (rede_comando(l)) return;
     char *c = l + 4;
     if (!strncmp(c, "PIN,", 4)) {
         responder_pin(c + 4);
@@ -426,7 +438,7 @@ static void comando(char *l)
 static void tarefa_uart(void *arg)
 {
     (void)arg;
-    static char linha[600];
+    static char linha[1200];
     int pos = 0;
     uint8_t buf[128];
     while (true) {
@@ -480,6 +492,7 @@ static void tarefa_controlo(void *arg)
             ult_est = agora;
             if (s_detalhe[0]) placa_linha("$GB,EST,%s,%s", EST_TXT[s_estado], s_detalhe);
             else placa_linha("$GB,EST,%s", EST_TXT[s_estado]);
+            rede_estado_periodico();
         }
         if (agora - ult_ver > 10000000) {
             ult_ver = agora;
@@ -506,7 +519,7 @@ void app_main(void)
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
         .source_clk = UART_SCLK_DEFAULT,
     };
-    uart_driver_install(PLACA_UART, 2048, 4096, 0, NULL, 0);
+    uart_driver_install(PLACA_UART, 4096, 16384, 0, NULL, 0);
     uart_param_config(PLACA_UART, &cfg);
     uart_set_pin(PLACA_UART, PLACA_TX, PLACA_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
 
@@ -539,6 +552,9 @@ void app_main(void)
     esp_bt_gap_set_security_param(tipo, &iocap, sizeof(uint8_t));
     esp_bt_pin_code_t vazio = {0};
     esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_VARIABLE, 0, vazio);
+
+    // Wi-Fi e internet para a placa grande (o rádio é partilhado com o Bluetooth)
+    rede_iniciar();
 
     alvo_carregar();
     if (s_tem_alvo) {

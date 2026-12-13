@@ -1,12 +1,15 @@
 #pragma once
-// GuardBox - ligação à ESP32 da ponte Bluetooth do tacógrafo (UART na barra de pinos)
+// GuardBox - ligação à ESP32 da ponte (barra de pinos, UART a 921600 baud).
+// A ponte faz duas coisas: Bluetooth com o tacógrafo VDO e, desde a 0.7.0,
+// internet pelo Wi-Fi dela (o Wi-Fi do ESP32-C6 da placa não apanha redes).
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef struct {
     bool     presente;         // a ponte falou nos últimos 6 s
     char     versao[12];       // versão do programa da ponte
-    char     estado[12];       // INICIO PROCURA LIGANDO PIN LIGADO SEMALVO ERRO
+    char     estado[12];       // tacógrafo: INICIO PROCURA LIGANDO PIN LIGADO SEMALVO ERRO
     char     detalhe[48];
     bool     pede_pin;         // o tacógrafo pede o PIN
     char     numero[8];        // número a confirmar (se houver)
@@ -14,10 +17,39 @@ typedef struct {
     int64_t  ult_dado_us;      // última vez que chegaram dados (0 = nunca)
     char     vistos[160];      // aparelhos vistos na última procura (nomes)
     char     ult_hex[49];      // início dos últimos dados recebidos (hex)
+    char     wifi[10];         // Wi-Fi da ponte: SEMREDE LIGANDO LIGADO FALHOU
+    int      wifi_rssi;
+    char     wifi_ssid[33];
+    char     ota[24];          // atualização da própria ponte (texto curto)
 } ponte_info_t;
+
+typedef struct {
+    char ssid[33];
+    int8_t rssi;
+    bool protegida;
+} ponte_rede_t;
 
 void ponte_iniciar(void);
 void ponte_info(ponte_info_t *out);
 void ponte_enviar_pin(const char *digitos);
 void ponte_esquecer(void);
 void ponte_procurar(void);
+
+// ---- Wi-Fi da ponte
+bool ponte_wifi_ligado(void);
+int8_t ponte_wifi_rssi(void);
+// Rede que a ponte deve usar (a mesma que se escolhe no ecrã Wi-Fi).
+// forcar = reenviar mesmo que a ponte já tenha esse nome de rede (senha nova).
+void ponte_wifi_config(const char *ssid, const char *pass, bool forcar);
+bool ponte_wifi_procurar(void);
+bool ponte_wifi_a_procurar(void);
+int  ponte_wifi_resultados(ponte_rede_t *out, int max);
+
+// ---- internet pela ponte
+// Faz um pedido HTTPS pela ponte. Os dados chegam aos pedaços a cb (pode ser NULL).
+// Devolve o código HTTP, ou -1 se falhou (sem ponte, sem Wi-Fi, dados estragados).
+typedef bool (*ponte_dados_cb)(void *ctx, const uint8_t *d, size_t n);   // false = parar
+int ponte_http(const char *metodo, const char *url, const char *corpo,
+               ponte_dados_cb cb, void *ctx, long long *tamanho);
+// Pede à ponte que se atualize com a versão publicada <tag> (ex.: "v0.7.0").
+void ponte_atualizar_ponte(const char *tag);

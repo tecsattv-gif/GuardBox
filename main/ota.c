@@ -16,6 +16,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "wifi.h"
+#include "net.h"
+#include "ponte.h"
 
 static const char *TAG = "ota";
 
@@ -50,43 +52,65 @@ static bool mais_nova(const char *a, const char *b)   // a > b ?
 
 static bool ler_ultima_versao(char *tag, size_t n)
 {
-    esp_http_client_config_t cfg = {
-        .url = URL_ULTIMA,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms = 15000,
-        .buffer_size = 4096,
-        .buffer_size_tx = 1024,
-    };
-    esp_http_client_handle_t c = esp_http_client_init(&cfg);
-    esp_http_client_set_header(c, "User-Agent", "GuardBox");
-    esp_http_client_set_header(c, "Accept", "application/vnd.github+json");
+    // pelo Wi-Fi próprio ou pelo da ponte (net_http escolhe)
+    char *buf = NULL;
+    int st = net_http("GET", URL_ULTIMA, NULL, &buf, NULL, 64 * 1024);
     bool ok = false;
-    if (esp_http_client_open(c, 0) == ESP_OK) {
-        esp_http_client_fetch_headers(c);
-        int st = esp_http_client_get_status_code(c);
-        const int max = 64 * 1024;
-        char *buf = malloc(max);
-        int len = 0, r;
-        while (buf && (r = esp_http_client_read(c, buf + len, max - 1 - len)) > 0) len += r;
-        if (buf) {
-            buf[len] = 0;
-            if (st == 200) {
-                cJSON *j = cJSON_Parse(buf);
-                cJSON *t = j ? cJSON_GetObjectItem(j, "tag_name") : NULL;
-                if (cJSON_IsString(t)) {
-                    strncpy(tag, t->valuestring, n - 1);
-                    tag[n - 1] = 0;
-                    ok = true;
-                }
-                cJSON_Delete(j);
-            } else {
-                ESP_LOGW(TAG, "GitHub respondeu %d", st);
-            }
-            free(buf);
+    if (st == 200 && buf) {
+        cJSON *j = cJSON_Parse(buf);
+        cJSON *t = j ? cJSON_GetObjectItem(j, "tag_name") : NULL;
+        if (cJSON_IsString(t)) {
+            strncpy(tag, t->valuestring, n - 1);
+            tag[n - 1] = 0;
+            ok = true;
         }
+        cJSON_Delete(j);
+    } else {
+        ESP_LOGW(TAG, "GitHub respondeu %d", st);
     }
-    esp_http_client_cleanup(c);
+    free(buf);
     return ok;
+}
+
+// ---- descarga pela ponte: os pedaços vão direto para a outra área de programa
+typedef struct {
+    esp_ota_handle_t h;
+    size_t lido;
+    long long total;
+    bool erro;
+} ota_ponte_t;
+
+static bool ota_pedaco(void *ctx, const uint8_t *d, size_t n)
+{
+    ota_ponte_t *o = ctx;
+    if (esp_ota_write(o->h, d, n) != ESP_OK) { o->erro = true; return false; }
+    o->lido += n;
+    if (o->total <= 0) {
+        // o tamanho chega na primeira linha RSL; até lá mostra pelo menos movimento
+        s_prog = o->lido / 30000 > 95 ? 95 : (int)(o->lido / 30000);
+    } else {
+        s_prog = (int)(o->lido * 100 / o->total);
+    }
+    return true;
+}
+
+static esp_err_t instalar_pela_ponte(const char *url)
+{
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part) return ESP_ERR_NOT_FOUND;
+    ota_ponte_t o = {0};
+    esp_err_t e = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &o.h);
+    if (e != ESP_OK) return e;
+    o.total = -1;
+    long long tam = -1;
+    int st = ponte_http("GET", url, NULL, ota_pedaco, &o, &tam);
+    if (st != 200 || o.erro) {
+        esp_ota_abort(o.h);
+        return o.erro ? ESP_ERR_OTA_VALIDATE_FAILED : ESP_FAIL;
+    }
+    e = esp_ota_end(o.h);                 // confirma a imagem (SHA-256)
+    if (e != ESP_OK) return e;
+    return esp_ota_set_boot_partition(part);
 }
 
 static void verificar(void)
@@ -115,6 +139,12 @@ static void instalar(void)
     ESP_LOGI(TAG, "a descarregar %s", url);
     s_estado = OTA_A_DESCARREGAR;
     s_prog = 0;
+    esp_err_t e;
+    if (!wifi_proprio_ligado()) {
+        e = instalar_pela_ponte(url);
+        if (e != ESP_OK) goto falhou;
+        goto instalado;
+    }
 
     esp_http_client_config_t http = {
         .url = url,
@@ -127,7 +157,7 @@ static void instalar(void)
     };
     esp_https_ota_config_t cfg = {.http_config = &http};
     esp_https_ota_handle_t h = NULL;
-    esp_err_t e = esp_https_ota_begin(&cfg, &h);
+    e = esp_https_ota_begin(&cfg, &h);
     if (e != ESP_OK) goto falhou;
     int total = esp_https_ota_get_image_size(h);
     while ((e = esp_https_ota_perform(h)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
@@ -140,7 +170,10 @@ static void instalar(void)
     }
     e = esp_https_ota_finish(h);
     if (e != ESP_OK) goto falhou;
+instalado:
     s_prog = 100;
+    // a ponte atualiza-se também com a mesma versão (pelo Wi-Fi dela)
+    ponte_atualizar_ponte(s_tag);
     ESP_LOGI(TAG, "atualizacao instalada (%s) - a reiniciar", s_tag);
     vTaskDelay(pdMS_TO_TICKS(1500));
     esp_restart();

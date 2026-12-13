@@ -45,7 +45,7 @@ Por isso um ESP32 original liga-se ao DTCO e passa os dados à placa pela serial
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
 Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido (consentimento ITS).
 
-### Programa da ponte (pasta `ponte/`, versão 0.1.0)
+### Programa da ponte (pasta `ponte/`, versão 0.2.0)
 
 - Procura o tacógrafo pelo Bluetooth clássico (nome com "DTCO" ou "VDO") e guarda-o; da vez seguinte liga-se direto.
 - Emparelha: quando o tacógrafo mostra o PIN, o GuardBox abre sozinho um teclado numérico para o escrever.
@@ -53,9 +53,12 @@ Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido 
 - Na tela **TacoGuard** há o cartão **"Tacógrafo por Bluetooth"**: estado da ligação, aparelhos vistos, bytes recebidos e os botões **Escrever PIN**, **Procurar agora** e **Esquecer tacógrafo**.
 - Os dados recebidos ficam gravados no cartão SD em `gb/dtco_dados.txt`, para se estudar o formato. Ainda não são interpretados (horas, atividade): isso vem depois do primeiro teste real com o cartão de condução.
 
+- **Wi-Fi da ponte (desde a 0.2.0):** o Wi-Fi do ESP32-C6 da placa grande não apanha redes, por isso a ponte liga-se ao hotspot do celular e faz pela placa todos os pedidos à internet (atualização, base de radares e parks, Firebase). A rede escolhida no ecrã Wi-Fi do GuardBox é mandada à ponte; a procura de redes junta as que a ponte vê. Se o Wi-Fi próprio da placa ligar (por exemplo com uma antena IPEX), é esse que se usa.
+- **A ponte atualiza-se sozinha:** quando o GuardBox instala uma versão nova, manda a ponte instalar a mesma versão (`guardbox-ponte.bin` da Release) pelo Wi-Fi dela. Tem duas áreas de programa e volta à anterior se a nova não arrancar.
+
 **Gravar a ponte (só uma vez, pelo micro-USB):** arquivo `guardbox-ponte-completo.bin` (em Releases ou no artefato do Actions), endereço `0x0`, com o ESP Web Flasher no Chrome/Edge ou o app ESPFlash no celular. Se não gravar, segurar o botão **BOOT** da ESP32 ao ligar o cabo.
 
-Protocolo entre a ponte e a placa (UART 115200, linhas de texto):
+Protocolo entre a ponte e a placa (UART **921600**, linhas de texto; textos livres em base64, dados da internet com CRC32):
 
 | Sentido | Linha | Significado |
 |---|---|---|
@@ -66,6 +69,11 @@ Protocolo entre a ponte e a placa (UART 115200, linhas de texto):
 | placa → ponte | `$GB,PIN,<dígitos>` | PIN escrito na tela |
 | placa → ponte | `$GB,MAC,<mac>` / `$GB,ESQ` / `$GB,PROC` | ligar a este aparelho / esquecer / procurar |
 | placa → ponte | `$GB,ENV,<hex>` | mandar bytes ao tacógrafo |
+| placa → ponte | `$GB,WIFI,<ssid>,<senha>` / `$GB,WPROC` | rede a usar / procurar redes |
+| ponte → placa | `$GB,WEST,<estado>,<rssi>,<ssid>` / `$GB,WREDE,…` / `$GB,WFIM,<n>` | estado do Wi-Fi / redes vistas |
+| placa → ponte | `$GB,REQ,<id>,<método>,<url>,<n>` + `$GB,RQB,<id>,<corpo>` + `$GB,RQE,<id>` | pedido HTTPS |
+| ponte → placa | `$GB,RSL,<id>,<tamanho>` / `$GB,RSD,<id>,<crc>,<dados>` / `$GB,RSE,<id>,<código>,<total>` | resposta |
+| placa → ponte | `$GB,OTA,<tag>` → `$GB,OEST,<estado>,<%>` | a ponte atualiza-se com a versão `<tag>` |
 
 ## Aviso de velocidade excedida
 
@@ -123,6 +131,7 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.7.0** – **internet pelo Wi-Fi da ponte.** Quando o Wi-Fi do ESP32-C6 não liga, a atualização automática, a base de radares/parks e o Firebase passam pela ESP32 da ponte (ponte 0.2.0, fios a 921600 baud). O ecrã Wi-Fi mostra também as redes que a ponte vê e o estado "Wi-Fi da ponte"; o cartão da ponte no TacoGuard mostra o Wi-Fi dela. Depois de cada atualização do GuardBox, a ponte atualiza-se sozinha.
 - **v0.6.0** – **ponte Bluetooth do tacógrafo e acertos do painel.**
   - Ligação à ESP32 da ponte (GPIO28/29) e cartão **"Tacógrafo por Bluetooth"** na tela TacoGuard, com teclado para o PIN (ver "Ponte para o tacógrafo").
   - Velocidade sempre **centrada no arco**, também com 3 algarismos (100 km/h ou mais).
@@ -166,7 +175,7 @@ Tela deitada (800×480):
 2. ~~TacoGuard: martelo ao parar, 4h30, 9/10 h, amplitude 13/15 h, aviso de 90 km/h com bipe~~ (feito na 0.5.0)
 3. ~~SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m~~ (feito na 0.5.0)
 4. ~~Sincronização com o Firebase do SpeedGuard (reportes, avisos e parks)~~ (feito na 0.5.0; precisa do Wi-Fi a funcionar)
-5. Wi-Fi do ESP32-C6 (a procura não vê redes; ver v0.4.2)
+5. Wi-Fi do ESP32-C6 (a procura não vê redes; ver v0.4.2; o conector de antena IPEX do módulo está vazio). ~~Contorno: internet pelo Wi-Fi da ponte~~ (feito na 0.7.0)
 6. Ponte Bluetooth com o tacógrafo VDO (ESP32-WROOM-32D): ~~procura, emparelhamento com PIN, canal série e estado na tela~~ (feito na 0.6.0, falta testar com o cartão); depois interpretar os dados ITS e ligar ao celular
 
 ## Reportar radares e avisos pela placa
@@ -192,7 +201,8 @@ Tela deitada (800×480):
 - Se o app não encontrar a placa num conector USB-C, experimentar o outro (a placa tem dois: Full Speed e High Speed).
 - Depois, a placa liga ao **hotspot do celular**, consulta a versão mais recente em **Releases** do GitHub e, se houver versão nova, pergunta na tela antes de instalar (`guardbox.bin`).
 - Cada envio para `main` com versão nova em `main/main.c` (`GUARDBOX_VERSION`) gera uma Release automaticamente.
-- A ESP32 da ponte do tacógrafo terá o mesmo sistema (por agora grava-se pelo micro-USB).
+- A ESP32 da ponte atualiza-se sozinha a seguir ao GuardBox (`guardbox-ponte.bin`, pelo Wi-Fi dela). A primeira gravação da ponte 0.2.0 é pelo micro-USB (`guardbox-ponte-completo.bin`).
+- Sem Wi-Fi próprio, a placa descarrega a versão nova pela ponte.
 
 ## Compilar
 
