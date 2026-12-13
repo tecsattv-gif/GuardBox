@@ -17,6 +17,7 @@
 #include "taco.h"
 #include "radar.h"
 #include "sdcard.h"
+#include "ponte.h"
 
 LV_FONT_DECLARE(gb_font_18);
 LV_FONT_DECLARE(gb_font_24);
@@ -931,6 +932,91 @@ static lv_obj_t *cartao_l(lv_obj_t *lista, int h, const char *titulo)
     return c;
 }
 
+// ---- ponte Bluetooth do tacógrafo (ESP32-WROOM-32D)
+static lv_obj_t *s_tg_bt, *s_tg_bt_sub, *s_pin_tela, *s_pin_ta;
+
+static void voltar_taco(lv_event_t *e) { (void)e; ir_para(s_taco, false); }
+
+static void pin_ok(lv_event_t *e)
+{
+    (void)e;
+    const char *t = lv_textarea_get_text(s_pin_ta);
+    if (t[0]) ponte_enviar_pin(t);
+    ir_para(s_taco, false);
+}
+
+static void abrir_pin(void)
+{
+    lv_textarea_set_text(s_pin_ta, "");
+    ir_para(s_pin_tela, true);
+}
+
+static void bt_pin_cb(lv_event_t *e)  { (void)e; abrir_pin(); }
+static void bt_proc_cb(lv_event_t *e) { (void)e; ponte_procurar(); }
+static void bt_esq_cb(lv_event_t *e)  { (void)e; ponte_esquecer(); }
+
+static void criar_pin_tela(void)
+{
+    s_pin_tela = tela_nova();
+    botao_voltar(s_pin_tela, voltar_taco);
+    lv_obj_t *tit = rotulo(s_pin_tela, &gb_font_24, COR_TEXTO, "PIN que aparece no tacógrafo");
+    lv_obj_align(tit, LV_ALIGN_TOP_LEFT, 186, 22);
+    s_pin_ta = lv_textarea_create(s_pin_tela);
+    lv_textarea_set_one_line(s_pin_ta, true);
+    lv_textarea_set_accepted_chars(s_pin_ta, "0123456789");
+    lv_textarea_set_max_length(s_pin_ta, 16);
+    lv_obj_set_size(s_pin_ta, 560, 56);
+    lv_obj_align(s_pin_ta, LV_ALIGN_TOP_LEFT, 16, 76);
+    lv_obj_set_style_text_font(s_pin_ta, &gb_font_24, 0);
+    lv_obj_set_style_bg_color(s_pin_ta, COR_CARTAO, 0);
+    lv_obj_set_style_text_color(s_pin_ta, COR_TEXTO, 0);
+    lv_obj_set_style_border_color(s_pin_ta, COR_DESTAQUE, 0);
+    lv_obj_t *ok = botao(s_pin_tela, &gb_font_24, "Enviar", 180, 56, pin_ok);
+    lv_obj_set_style_bg_color(ok, COR_DESTAQUE, 0);
+    lv_obj_align(ok, LV_ALIGN_TOP_RIGHT, -16, 76);
+    lv_obj_t *kb = lv_keyboard_create(s_pin_tela);
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_NUMBER);
+    lv_obj_set_size(kb, 800, 330);
+    lv_obj_align(kb, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_text_font(kb, &lv_font_montserrat_20, 0);
+    lv_keyboard_set_textarea(kb, s_pin_ta);
+    lv_obj_add_event_cb(kb, pin_ok, LV_EVENT_READY, NULL);
+}
+
+static void atualizar_ponte_tela(const ponte_info_t *p)
+{
+    static const struct { const char *cod, *txt; } E[] = {
+        {"INICIO", "A arrancar"}, {"PROCURA", "À procura do tacógrafo…"}, {"LIGANDO", "A ligar ao tacógrafo…"},
+        {"PIN", "Escreva o PIN do tacógrafo"}, {"LIGADO", "Ligado ao tacógrafo"},
+        {"SEMALVO", "Tacógrafo não encontrado"}, {"ERRO", "Sem ligação ao tacógrafo"},
+    };
+    char b[300];
+    if (!p->presente) {
+        lv_label_set_text(s_tg_bt, "Ponte não responde");
+        lv_obj_set_style_text_color(s_tg_bt, COR_FRACO, 0);
+        lv_label_set_text(s_tg_bt_sub, "Verificar os fios da ESP32: GPIO17 para GPIO29, GPIO16 para GPIO28, 5V e GND.");
+        return;
+    }
+    const char *t = p->estado;
+    for (size_t i = 0; i < sizeof E / sizeof E[0]; i++) if (!strcmp(E[i].cod, p->estado)) t = E[i].txt;
+    lv_label_set_text(s_tg_bt, t);
+    lv_color_t cor = COR_TEXTO;
+    if (!strcmp(p->estado, "LIGADO")) cor = COR_DESTAQUE;
+    else if (!strcmp(p->estado, "PIN")) cor = COR_AMARELO;
+    else if (!strcmp(p->estado, "ERRO") || !strcmp(p->estado, "SEMALVO")) cor = COR_VERMELHO;
+    lv_obj_set_style_text_color(s_tg_bt, cor, 0);
+    int n = snprintf(b, sizeof b, "%s%sponte v%s  •  %lu bytes recebidos",
+                     p->detalhe, p->detalhe[0] ? "  •  " : "", p->versao[0] ? p->versao : "?",
+                     (unsigned long)p->bytes);
+    if (p->numero[0] && n < (int)sizeof b)
+        n += snprintf(b + n, sizeof b - n, "\nNúmero: %s", p->numero);
+    if (p->vistos[0] && strcmp(p->estado, "LIGADO") && n < (int)sizeof b)
+        n += snprintf(b + n, sizeof b - n, "\nVistos: %s", p->vistos);
+    else if (p->ult_hex[0] && n < (int)sizeof b)
+        snprintf(b + n, sizeof b - n, "\nÚltimos dados: %s", p->ult_hex);
+    lv_label_set_text(s_tg_bt_sub, b);
+}
+
 static void criar_taco(void)
 {
     s_taco = tela_nova();
@@ -1005,6 +1091,23 @@ static void criar_taco(void)
     s_tg_2sem_bar = barra(c, lv_color_hex(0x4FA3F7));
     lv_obj_align(s_tg_2sem_bar, LV_ALIGN_BOTTOM_RIGHT, 0, -6);
 
+    // ponte Bluetooth do tacógrafo
+    c = cartao_l(l, 200, "Tacógrafo por Bluetooth (ponte ESP32)");
+    s_tg_bt = rotulo(c, &gb_font_24, COR_FRACO, "Ponte não responde");
+    lv_obj_set_width(s_tg_bt, 480);
+    lv_label_set_long_mode(s_tg_bt, LV_LABEL_LONG_DOT);
+    lv_obj_align(s_tg_bt, LV_ALIGN_TOP_LEFT, 0, 30);
+    s_tg_bt_sub = rotulo(c, &gb_font_18, COR_FRACO, "");
+    lv_obj_set_width(s_tg_bt_sub, 490);
+    lv_label_set_long_mode(s_tg_bt_sub, LV_LABEL_LONG_WRAP);
+    lv_obj_align(s_tg_bt_sub, LV_ALIGN_TOP_LEFT, 0, 66);
+    lv_obj_t *bb = botao(c, &gb_font_18, "Escrever PIN", 220, 44, bt_pin_cb);
+    lv_obj_align(bb, LV_ALIGN_TOP_RIGHT, 0, 0);
+    bb = botao(c, &gb_font_18, "Procurar agora", 220, 44, bt_proc_cb);
+    lv_obj_align(bb, LV_ALIGN_TOP_RIGHT, 0, 54);
+    bb = botao(c, &gb_font_18, "Esquecer tacógrafo", 220, 44, bt_esq_cb);
+    lv_obj_align(bb, LV_ALIGN_TOP_RIGHT, 0, 108);
+
     // infrações
     c = cartao_l(l, 84, "Infrações nesta jornada");
     s_tg_infr = rotulo(c, &gb_font_24, COR_TEXTO, "–");
@@ -1020,6 +1123,7 @@ static void criar_taco(void)
                             "Regulamento CE 561/2006. Pausa: 45 min ou 15 + 30 min. O tacógrafo do camião\n"
                             "é o registo oficial; o GuardBox só ajuda a acompanhar os tempos.");
     (void)nota;
+    criar_pin_tela();
 }
 
 static void bar_val(lv_obj_t *b, int32_t v, int32_t max, lv_color_t normal)
@@ -1615,6 +1719,20 @@ static void atualizar_extra(lv_timer_t *tm)
         lv_label_set_text(s_pn_taco_tit, b);
     }
     if (ativa == s_taco) atualizar_taco_tela(&t);
+
+    // ponte Bluetooth: estado no TacoGuard e PIN pedido pelo tacógrafo
+    {
+        ponte_info_t pi;
+        ponte_info(&pi);
+        if (ativa == s_taco) atualizar_ponte_tela(&pi);
+        static bool pin_aberto = false;
+        if (pi.pede_pin && !pin_aberto && ativa != s_pin_tela) {
+            pin_aberto = true;
+            audio_bip();
+            abrir_pin();
+        }
+        if (!pi.pede_pin) pin_aberto = false;
+    }
 
     // cartão SpeedGuard no painel: próximo park
     static int conta = 0;

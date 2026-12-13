@@ -19,11 +19,12 @@
 #include "sdcard.h"
 #include "audio.h"
 #include "taco.h"
+#include "ponte.h"
 #include "radar.h"
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.5.0"
+#define GUARDBOX_VERSION "0.6.0"
 
 // diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
 // está. Se a tela travar, a última linha mostra onde.
@@ -78,6 +79,7 @@ void app_main(void)
     board_p4_boot_step = "gps";
     gps_start();
     taco_iniciar();
+    ponte_iniciar();   // ESP32 da ponte Bluetooth do tacógrafo
 
     // SpeedGuard: radares, avisos e parks (antes das telas, que leem o estado)
     board_p4_boot_step = "radar";

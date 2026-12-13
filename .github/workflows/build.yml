@@ -31,6 +31,15 @@ jobs:
           command: |
             idf.py build && cd build && esptool.py --chip esp32p4 merge_bin -o ../../build/teste-luz.bin @flash_args
 
+      - name: Compilar a ponte Bluetooth do tacógrafo (ESP32-WROOM-32D)
+        uses: espressif/esp-idf-ci-action@v1
+        with:
+          esp_idf_version: v5.5.4
+          target: esp32
+          path: ponte
+          command: |
+            idf.py build && cd build && esptool.py --chip esp32 merge_bin -o ../../build/guardbox-ponte-completo.bin @flash_args
+
       - name: Publicar arquivos
         uses: actions/upload-artifact@v4
         with:
@@ -39,6 +48,7 @@ jobs:
             build/guardbox-completo.bin
             build/guardbox.bin
             build/teste-luz.bin
+            build/guardbox-ponte-completo.bin
 
       - name: Ler versão
         if: github.ref == 'refs/heads/main'
@@ -56,3 +66,4 @@ jobs:
             build/guardbox.bin
             build/guardbox-completo.bin
             build/teste-luz.bin
+            build/guardbox-ponte-completo.bin

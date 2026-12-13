@@ -23,6 +23,19 @@ menu "GuardBox"
         range 1 10
         default 10
 
+    config GUARDBOX_PONTE_UART_NUM
+        int "UART usado pela ponte Bluetooth do tacógrafo"
+        range 1 4
+        default 2
+
+    config GUARDBOX_PONTE_TX_PIN
+        int "Pino TX da placa (vai ao GPIO16/RX2 da ESP32 da ponte) - barra de pinos"
+        default 28
+
+    config GUARDBOX_PONTE_RX_PIN
+        int "Pino RX da placa (vem do GPIO17/TX2 da ESP32 da ponte) - barra de pinos"
+        default 29
+
     # O esp_hosted 2.11 tem dependências USB opcionais que dependem destas opções.
     # Com o ESP-IDF 5.5.4 elas têm de existir (mesmo desligadas) senão a compilação para.
     # O GuardBox fala com o ESP32-C6 por SDIO, por isso ficam sempre desligadas.

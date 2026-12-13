@@ -45,6 +45,28 @@ Por isso um ESP32 original liga-se ao DTCO e passa os dados à placa pela serial
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
 Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido (consentimento ITS).
 
+### Programa da ponte (pasta `ponte/`, versão 0.1.0)
+
+- Procura o tacógrafo pelo Bluetooth clássico (nome com "DTCO" ou "VDO") e guarda-o; da vez seguinte liga-se direto.
+- Emparelha: quando o tacógrafo mostra o PIN, o GuardBox abre sozinho um teclado numérico para o escrever.
+- Abre o canal série (SPP) e passa à placa tudo o que o tacógrafo mandar.
+- Na tela **TacoGuard** há o cartão **"Tacógrafo por Bluetooth"**: estado da ligação, aparelhos vistos, bytes recebidos e os botões **Escrever PIN**, **Procurar agora** e **Esquecer tacógrafo**.
+- Os dados recebidos ficam gravados no cartão SD em `gb/dtco_dados.txt`, para se estudar o formato. Ainda não são interpretados (horas, atividade): isso vem depois do primeiro teste real com o cartão de condução.
+
+**Gravar a ponte (só uma vez, pelo micro-USB):** arquivo `guardbox-ponte-completo.bin` (em Releases ou no artefato do Actions), endereço `0x0`, com o ESP Web Flasher no Chrome/Edge ou o app ESPFlash no celular. Se não gravar, segurar o botão **BOOT** da ESP32 ao ligar o cabo.
+
+Protocolo entre a ponte e a placa (UART 115200, linhas de texto):
+
+| Sentido | Linha | Significado |
+|---|---|---|
+| ponte → placa | `$GB,EST,<estado>,<detalhe>` | INICIO, PROCURA, LIGANDO, PIN, LIGADO, SEMALVO, ERRO |
+| ponte → placa | `$GB,VIS,<mac>,<nome>` | aparelho Bluetooth visto |
+| ponte → placa | `$GB,PIN?,<mac>` | o tacógrafo pede o PIN |
+| ponte → placa | `$GB,DAD,<hex>` | dados do tacógrafo |
+| placa → ponte | `$GB,PIN,<dígitos>` | PIN escrito na tela |
+| placa → ponte | `$GB,MAC,<mac>` / `$GB,ESQ` / `$GB,PROC` | ligar a este aparelho / esquecer / procurar |
+| placa → ponte | `$GB,ENV,<hex>` | mandar bytes ao tacógrafo |
+
 ## Aviso de velocidade excedida
 
 - Contagem de **1 minuto** (ajustável de 30 a 60 s nos Ajustes) ao passar do limite (90 km/h no caminhão, ajustável de 85 a 100).
@@ -141,7 +163,7 @@ Tela deitada (800×480):
 3. ~~SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m~~ (feito na 0.5.0)
 4. ~~Sincronização com o Firebase do SpeedGuard (reportes, avisos e parks)~~ (feito na 0.5.0; precisa do Wi-Fi a funcionar)
 5. Wi-Fi do ESP32-C6 (a procura não vê redes; ver v0.4.2)
-6. Ponte Bluetooth com o tacógrafo VDO (ESP32-WROOM-32D) e ligação ao celular
+6. Ponte Bluetooth com o tacógrafo VDO (ESP32-WROOM-32D): ~~procura, emparelhamento com PIN, canal série e estado na tela~~ (feito na 0.6.0, falta testar com o cartão); depois interpretar os dados ITS e ligar ao celular
 
 ## Reportar radares e avisos pela placa
 
@@ -166,7 +188,7 @@ Tela deitada (800×480):
 - Se o app não encontrar a placa num conector USB-C, experimentar o outro (a placa tem dois: Full Speed e High Speed).
 - Depois, a placa liga ao **hotspot do celular**, consulta a versão mais recente em **Releases** do GitHub e, se houver versão nova, pergunta na tela antes de instalar (`guardbox.bin`).
 - Cada envio para `main` com versão nova em `main/main.c` (`GUARDBOX_VERSION`) gera uma Release automaticamente.
-- A ESP32 da ponte do tacógrafo terá o mesmo sistema.
+- A ESP32 da ponte do tacógrafo terá o mesmo sistema (por agora grava-se pelo micro-USB).
 
 ## Compilar
 
