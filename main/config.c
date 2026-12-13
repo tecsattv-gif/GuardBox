@@ -6,7 +6,7 @@
 
 static const char *TAG = "config";
 
-config_t g_cfg = {.limite_kmh = 90, .brilho = 100, .contagem_s = 60, .aviso_modo = AVISO_VOZ, .voz = 0, .volume = 80, .comunidade = 1, .fuso = 0};
+config_t g_cfg = {.limite_kmh = 90, .brilho = 100, .contagem_s = 60, .aviso_modo = AVISO_VOZ, .voz = 0, .volume = 80, .comunidade = 1, .fuso = 0, .brilho_noite = 30, .noite_auto = 1};
 
 static int limitar(int v, int min, int max) { return v < min ? min : (v > max ? max : v); }
 
@@ -18,6 +18,8 @@ void config_carregar(void)
         if (nvs_get_i32(h, "limite", &v) == ESP_OK) g_cfg.limite_kmh = v;
         if (nvs_get_i32(h, "brilho", &v) == ESP_OK) g_cfg.brilho = v;
         if (nvs_get_i32(h, "fuso", &v) == ESP_OK) g_cfg.fuso = v;
+        if (nvs_get_i32(h, "brilho_n", &v) == ESP_OK) g_cfg.brilho_noite = v;
+        if (nvs_get_i32(h, "noite", &v) == ESP_OK) g_cfg.noite_auto = v;
         if (nvs_get_i32(h, "contagem", &v) == ESP_OK) g_cfg.contagem_s = v;
         if (nvs_get_i32(h, "aviso", &v) == ESP_OK) g_cfg.aviso_modo = v;
         if (nvs_get_i32(h, "voz", &v) == ESP_OK) g_cfg.voz = v;
@@ -28,6 +30,8 @@ void config_carregar(void)
     g_cfg.limite_kmh = limitar(g_cfg.limite_kmh, 60, 130);
     g_cfg.brilho = limitar(g_cfg.brilho, 10, 100);
     g_cfg.fuso = limitar(g_cfg.fuso, 0, 3);
+    g_cfg.brilho_noite = limitar(g_cfg.brilho_noite, 5, 100);
+    g_cfg.noite_auto = g_cfg.noite_auto ? 1 : 0;
     g_cfg.contagem_s = limitar(g_cfg.contagem_s, 10, 300);
     g_cfg.aviso_modo = limitar(g_cfg.aviso_modo, 0, 2);
     g_cfg.voz = limitar(g_cfg.voz, 0, 1);
@@ -46,6 +50,8 @@ void config_guardar(void)
     nvs_set_i32(h, "limite", g_cfg.limite_kmh);
     nvs_set_i32(h, "brilho", g_cfg.brilho);
     nvs_set_i32(h, "fuso", g_cfg.fuso);
+    nvs_set_i32(h, "brilho_n", g_cfg.brilho_noite);
+    nvs_set_i32(h, "noite", g_cfg.noite_auto);
     nvs_set_i32(h, "contagem", g_cfg.contagem_s);
     nvs_set_i32(h, "aviso", g_cfg.aviso_modo);
     nvs_set_i32(h, "voz", g_cfg.voz);

@@ -124,13 +124,18 @@ Sem som de motor e sem imagem do Scania (retirados a pedido do Luiz).
 Tela deitada (800×480):
 - **Velocidade grande** no meio de um arco de velocímetro (0 a 130 km/h): verde normal, amarela a 3 km/h do limite, vermelha acima.
 - Hora local (Portugal, com horário de verão automático) e número de satélites no topo.
-- Cartões à direita: limite do caminhão (90 km/h), estado do GPS (OK / procurando satélites / sem sinal — verificar o cabo), precisão (HDOP) e posição.
+- Cartões à direita: limite do caminhão (90 km/h), estado do GPS (OK / procurando satélites / sem sinal — verificar o cabo) com HDOP, TacoGuard e próximo park do SpeedGuard.
 - **Velocidade excedida**: faixa vermelha com contagem de 1 minuto acima de 90; pisca nos últimos 20 s; no fim "tempo excedido". (Os bipes entram quando o som estiver ligado.)
 
 ## Estado
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.7.1** – **acertos do painel e modo noturno.**
+  - Cartões da direita mais baixos (84 px) e mais juntos: o cartão do SpeedGuard já não fica cortado em baixo.
+  - Títulos dos cartões encurtados e limitados à largura ("TacoGuard • abrir", "TacoGuard • pausa 4h10", "SpeedGuard • park"); se algum texto não couber, termina em "…" em vez de sair do cartão.
+  - Cartão GPS mostra "GPS OK • HDOP 0.7" (antes "precisão 0.7", sem unidade).
+  - **Modo noturno** nas Configurações: Auto / Desligado e **Brilho à noite** (por omissão 30%). Das 20h às 7h (hora local do fuso escolhido) o ecrã usa o brilho da noite; ao arrastar um dos brilhos, vê-se logo o efeito.
 - **v0.7.0** – **internet pelo Wi-Fi da ponte.** Quando o Wi-Fi do ESP32-C6 não liga, a atualização automática, a base de radares/parks e o Firebase passam pela ESP32 da ponte (ponte 0.2.0, fios a 921600 baud). O ecrã Wi-Fi mostra também as redes que a ponte vê e o estado "Wi-Fi da ponte"; o cartão da ponte no TacoGuard mostra o Wi-Fi dela. Depois de cada atualização do GuardBox, a ponte atualiza-se sozinha.
 - **v0.6.0** – **ponte Bluetooth do tacógrafo e acertos do painel.**
   - Ligação à ESP32 da ponte (GPIO28/29) e cartão **"Tacógrafo por Bluetooth"** na tela TacoGuard, com teclado para o PIN (ver "Ponte para o tacógrafo").

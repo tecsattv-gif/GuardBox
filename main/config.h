@@ -11,6 +11,8 @@ typedef struct {
     int voz;          // 0 = feminina, 1 = masculina
     int volume;       // 0..100
     int comunidade;   // 1 = partilhar reportes e parks com o SpeedGuard (Firebase)
+    int brilho_noite; // brilho do ecrã à noite em % (5..100), por omissão 30
+    int noite_auto;   // 1 = modo noturno automático (20h–7h)
     int fuso;         // 0 = Portugal/Reino Unido (UTC+0), 1 = Europa Central (UTC+1), 2 = Europa de Leste (UTC+2), 3 = Brasil (UTC-3)
 } config_t;
 

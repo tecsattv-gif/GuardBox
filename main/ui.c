@@ -33,6 +33,12 @@ LV_FONT_DECLARE(gb_font_speed);
 #define COR_AMARELO   lv_color_hex(0xF5C542)
 #define COR_VERMELHO  lv_color_hex(0xE5484D)
 
+// modo noturno: das 20h às 7h (hora local) usa o brilho da noite
+#define NOITE_INICIO 20
+#define NOITE_FIM    7
+static bool s_noite = false;
+static void aplicar_brilho(void);
+
 #define VEL_MAX_ARCO  130
 
 static const char *s_versao = "";
@@ -135,10 +141,15 @@ static void atualizar_painel(lv_timer_t *t)
         int h = ((g.hour + desvio[g_cfg.fuso] + verao) % 24 + 24) % 24;
         snprintf(buf, sizeof buf, "%02d:%02u", h, g.min);
         lv_label_set_text(s_hora, buf);
+        bool noite = g_cfg.noite_auto && (h >= NOITE_INICIO || h < NOITE_FIM);
+        if (noite != s_noite) {
+            s_noite = noite;
+            aplicar_brilho();
+        }
     }
 
     if (g.valid && !sem_dados) {
-        snprintf(buf, sizeof buf, "GPS OK  •  precisão %.1f", g.hdop);
+        snprintf(buf, sizeof buf, "GPS OK  •  HDOP %.1f", g.hdop);
         lv_label_set_text(s_estado, buf);
     }
 
@@ -208,7 +219,8 @@ static char s_rede_escolhida[33];
 
 static void aplicar_brilho(void)
 {
-    board_p4_set_brightness((uint8_t)(g_cfg.brilho * 255 / 100));
+    int b = s_noite ? g_cfg.brilho_noite : g_cfg.brilho;
+    board_p4_set_brightness((uint8_t)(b * 255 / 100));
 }
 
 static void atualizar_lim(void)
@@ -240,8 +252,31 @@ static void bri_muda(lv_event_t *e)
     char b[8];
     snprintf(b, sizeof b, "%d%%", g_cfg.brilho);
     lv_label_set_text(s_cfg_bri, b);
+    // enquanto arrasta, mostra este brilho; ao largar, volta ao brilho da hora (dia/noite)
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) { aplicar_brilho(); config_guardar(); }
+    else board_p4_set_brightness((uint8_t)(g_cfg.brilho * 255 / 100));
+}
+
+static lv_obj_t *s_cfg_bri_n;
+static void bri_noite_muda(lv_event_t *e)
+{
+    lv_obj_t *sl = lv_event_get_target(e);
+    g_cfg.brilho_noite = lv_slider_get_value(sl);
+    char b[8];
+    snprintf(b, sizeof b, "%d%%", g_cfg.brilho_noite);
+    lv_label_set_text(s_cfg_bri_n, b);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) { aplicar_brilho(); config_guardar(); }
+    else board_p4_set_brightness((uint8_t)(g_cfg.brilho_noite * 255 / 100));
+}
+
+static void noite_cb(lv_event_t *e)
+{
+    uint16_t id = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
+    if (id > 1) return;
+    g_cfg.noite_auto = id == 0;
+    if (!g_cfg.noite_auto) s_noite = false;   // volta já ao brilho de dia; ligado, o painel decide no próximo segundo
     aplicar_brilho();
-    if (lv_event_get_code(e) == LV_EVENT_RELEASED) config_guardar();
+    config_guardar();
 }
 
 static void fuso_muda(lv_event_t *e)
@@ -505,6 +540,29 @@ static void criar_config(void)
     snprintf(b, sizeof b, "%d%%", g_cfg.brilho);
     lv_label_set_text(s_cfg_bri, b);
 
+    // 3b) modo noturno
+    static const char *nt[] = {"Auto", "Desligado", ""};
+    lv_obj_t *cn = linha(lista, 92, "Modo noturno", "Das 20h às 7h baixa o brilho");
+    escolha(cn, nt, g_cfg.noite_auto ? 0 : 1, 300, noite_cb);
+
+    lv_obj_t *cb = linha(lista, 80, "Brilho à noite", NULL);
+    lv_obj_t *sn = lv_slider_create(cb);
+    lv_obj_set_size(sn, 330, 20);
+    lv_obj_align(sn, LV_ALIGN_RIGHT_MID, -100, 0);
+    lv_slider_set_range(sn, 5, 100);
+    lv_slider_set_value(sn, g_cfg.brilho_noite, LV_ANIM_OFF);
+    lv_obj_set_ext_click_area(sn, 24);
+    lv_obj_set_style_bg_color(sn, lv_color_hex(0x2A323B), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(sn, COR_DESTAQUE, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sn, COR_TEXTO, LV_PART_KNOB);
+    lv_obj_set_style_pad_all(sn, 8, LV_PART_KNOB);
+    lv_obj_add_event_cb(sn, bri_noite_muda, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(sn, bri_noite_muda, LV_EVENT_RELEASED, NULL);
+    s_cfg_bri_n = rotulo(cb, &gb_font_24, COR_DESTAQUE, "");
+    lv_obj_align(s_cfg_bri_n, LV_ALIGN_RIGHT_MID, 0, 0);
+    snprintf(b, sizeof b, "%d%%", g_cfg.brilho_noite);
+    lv_label_set_text(s_cfg_bri_n, b);
+
     // 4) fuso
     lv_obj_t *c4 = linha(lista, 160, "Fuso horário", NULL);
     lv_obj_t *t4 = lv_obj_get_child(c4, 0);
@@ -721,11 +779,12 @@ static void criar_painel(void)
     // coluna da direita
     lv_obj_t *col = lv_obj_create(s_painel);
     lv_obj_remove_style_all(col);
-    lv_obj_set_size(col, 270, 400);
+    lv_obj_set_size(col, 270, 360);
     lv_obj_align(col, LV_ALIGN_TOP_RIGHT, -20, 62);
     lv_obj_clear_flag(col, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *lim = cartao(col, 0, 0, 270, 92);
+    lv_obj_t *lim = cartao(col, 0, 0, 270, 84);
+    lv_obj_set_style_pad_ver(lim, 10, 0);
     lv_obj_t *lt = rotulo(lim, &gb_font_18, COR_FRACO, "Limite do caminhão");
     lv_obj_align(lt, LV_ALIGN_TOP_LEFT, 0, 0);
     char lbuf[24];
@@ -733,7 +792,8 @@ static void criar_painel(void)
     s_lim_valor = rotulo(lim, &gb_font_34, COR_TEXTO, lbuf);
     lv_obj_align(s_lim_valor, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
-    lv_obj_t *e = cartao(col, 0, 104, 270, 92);
+    lv_obj_t *e = cartao(col, 0, 92, 270, 84);
+    lv_obj_set_style_pad_ver(e, 10, 0);
     lv_obj_t *et = rotulo(e, &gb_font_18, COR_FRACO, "GPS");
     lv_obj_align(et, LV_ALIGN_TOP_LEFT, 0, 0);
     s_estado = rotulo(e, &gb_font_18, COR_AMARELO, "Iniciando…");
@@ -804,22 +864,28 @@ static void voltar_radar(lv_event_t *e) { (void)e; ir_para(s_radar, false); }
 // cartões do painel (coluna da direita, por baixo do GPS): TacoGuard e SpeedGuard
 static void criar_cartoes_painel(lv_obj_t *col)
 {
-    lv_obj_t *t = cartao(col, 0, 208, 270, 92);
+    lv_obj_t *t = cartao(col, 0, 184, 270, 84);
+    lv_obj_set_style_pad_ver(t, 10, 0);
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(t, lv_color_hex(0x232A32), LV_STATE_PRESSED);
     lv_obj_add_event_cb(t, abrir_taco, LV_EVENT_CLICKED, NULL);
     s_pn_taco_tit = rotulo(t, &gb_font_18, COR_FRACO, "TacoGuard");
+    lv_obj_set_width(s_pn_taco_tit, 242);
+    lv_label_set_long_mode(s_pn_taco_tit, LV_LABEL_LONG_DOT);
     lv_obj_align(s_pn_taco_tit, LV_ALIGN_TOP_LEFT, 0, 0);
     s_pn_taco_val = rotulo(t, &gb_font_24, COR_TEXTO, "Jornada fechada");
     lv_obj_set_width(s_pn_taco_val, 242);
     lv_label_set_long_mode(s_pn_taco_val, LV_LABEL_LONG_DOT);
     lv_obj_align(s_pn_taco_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
-    lv_obj_t *r = cartao(col, 0, 312, 270, 92);
+    lv_obj_t *r = cartao(col, 0, 276, 270, 84);
+    lv_obj_set_style_pad_ver(r, 10, 0);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(r, lv_color_hex(0x232A32), LV_STATE_PRESSED);
     lv_obj_add_event_cb(r, abrir_radar, LV_EVENT_CLICKED, NULL);
-    s_pn_rad_tit = rotulo(r, &gb_font_18, COR_FRACO, "SpeedGuard  •  próximo park");
+    s_pn_rad_tit = rotulo(r, &gb_font_18, COR_FRACO, "SpeedGuard  •  park");
+    lv_obj_set_width(s_pn_rad_tit, 242);
+    lv_label_set_long_mode(s_pn_rad_tit, LV_LABEL_LONG_DOT);
     lv_obj_align(s_pn_rad_tit, LV_ALIGN_TOP_LEFT, 0, 0);
     s_pn_rad_val = rotulo(r, &gb_font_18, COR_TEXTO, "–");
     lv_obj_set_width(s_pn_rad_val, 242);
@@ -1719,14 +1785,14 @@ static void atualizar_extra(lv_timer_t *tm)
     if (!t.aberta) {
         lv_label_set_text(s_pn_taco_val, "Jornada fechada");
         lv_obj_set_style_text_color(s_pn_taco_val, COR_FRACO, 0);
-        lv_label_set_text(s_pn_taco_tit, "TacoGuard  •  tocar para abrir");
+        lv_label_set_text(s_pn_taco_tit, "TacoGuard  •  abrir");
     } else {
         fmt_hm(x, sizeof x, t.pode_conduzir);
         snprintf(b, sizeof b, "%s  •  %s", ativ_txt(t.atividade), x);
         lv_label_set_text(s_pn_taco_val, b);
         lv_obj_set_style_text_color(s_pn_taco_val, ativ_cor(t.atividade), 0);
         fmt_hm(x, sizeof x, t.falta_pausa);
-        snprintf(b, sizeof b, "TacoGuard  •  pausa em %s", x);
+        snprintf(b, sizeof b, "TacoGuard  •  pausa %s", x);
         lv_label_set_text(s_pn_taco_tit, b);
     }
     if (ativa == s_taco) atualizar_taco_tela(&t);
