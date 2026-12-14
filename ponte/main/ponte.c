@@ -852,6 +852,28 @@ static void tarefa_tacho(void *a)
             }
             continue;
         }
+        // 0.3.5: sem chave guardada deste tacógrafo, pede o emparelhamento logo a
+        // seguir à ligação (como o telefone), antes de ler os canais: o DTCO
+        // ignorava o pedido feito ~8 s depois (erro 13)
+        {
+            struct ble_gap_conn_desc dsc;
+            struct ble_store_key_sec k = {0};
+            struct ble_store_value_sec v;
+            bool tem_chave = false;
+            if (ble_gap_conn_find(s_conn, &dsc) == 0) {
+                k.peer_addr = dsc.peer_id_addr;
+                tem_chave = ble_store_read_peer_sec(&k, &v) == 0;
+            }
+            if (!tem_chave && !s_cifrado) {
+                if (!pedir_seguranca(0)) {
+                    if (s_conn != BLE_HS_CONN_HANDLE_NONE) {
+                        s_a_preparar_falhou = true;
+                        ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+                    }
+                    continue;
+                }
+            }
+        }
         // 0.3.4: o tacógrafo em "estabel. ligação" pode ser ele a pedir o
         // emparelhamento logo a seguir à ligação; dá-lhe 4 s antes de abrir os canais
         fase("à espera do tacógrafo");

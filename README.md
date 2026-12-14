@@ -44,7 +44,7 @@ O tacógrafo (DTCO-20876740, **DTCO 4.1**) usa **Bluetooth de baixo consumo (BLE
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
 Ler os dados exige, no tacógrafo com o cartão de condução inserido, responder **sim** a **"publicar"** (consentimento ITS).
 
-### Programa da ponte (pasta `ponte/`, versão 0.3.4)
+### Programa da ponte (pasta `ponte/`, versão 0.3.5)
 
 - **Bluetooth de baixo consumo (NimBLE).** Até à 0.2.0 a ponte procurava por Bluetooth clássico e nunca via o DTCO 4.1.
 - **Procura** o tacógrafo pelo nome (`DTCO-…`) e, havendo vários (parque de camiões), escolhe o de **sinal mais forte** (o da cabine, acima de −75 dBm); guarda-o e daí em diante só aceita esse (liga-se direto ao endereço guardado e volta a procurar se não der).
@@ -136,6 +136,7 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.7** – **ponte 0.3.5: emparelhar logo ao ligar.** O teste mostrou "a emparelhar (5)" (o DTCO exige emparelhamento com código) e "emparelhar falhou (13)" (o pedido feito ~8 s depois de ligar não tinha resposta). Sem chave guardada desse tacógrafo, a ponte pede agora o emparelhamento logo a seguir à ligação, antes de ler os canais, como o telefone.
 - **v0.8.6** – **ponte 0.3.4: só o tacógrafo do seu camião; emparelhamento como o telefone.**
   - Num parque com outros camiões a ponte apanhava o primeiro DTCO que visse (no teste ligou ao DTCO-21141295 de outro camião). Agora procura 8 s e fica com o tacógrafo de **sinal mais forte** (o da cabine); tacógrafos com sinal abaixo de −75 dBm são de outros camiões e não são usados. Depois de ligar uma vez, **só aceita esse tacógrafo** (o botão **Esquecer tacógrafo** apaga-o, para mudar de camião).
   - A lista "Vistos" mostra também o sinal de cada aparelho (dBm).
