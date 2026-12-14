@@ -83,6 +83,7 @@ static volatile bool s_pronto = false;          // canais subscritos: pode pedir
 static volatile bool s_cifrado = false;
 static volatile int s_falhas = 0;
 static volatile int64_t s_ligado_desde = 0;
+static volatile bool s_a_preparar_falhou = false;   // à espera que a ligação caia
 
 static ble_addr_t s_alvo;
 static volatile bool s_tem_alvo = false;
@@ -174,6 +175,14 @@ static void mudar_estado(estado_t e, const char *det)
     if (s_detalhe[0]) placa_linha("$GB,EST,%s,%s", EST_TXT[e], s_detalhe);
     else placa_linha("$GB,EST,%s", EST_TXT[e]);
     ESP_LOGI(TAG, "estado %s %s", EST_TXT[e], s_detalhe);
+}
+
+// último passo da ligação (aparece no ecrã se a ligação cair)
+static char s_fase[40] = "";
+static void fase(const char *f)
+{
+    snprintf(s_fase, sizeof s_fase, "%s", f);
+    ESP_LOGI(TAG, "passo: %s", f);
 }
 
 static void tentar_daqui(int segundos)
@@ -318,6 +327,14 @@ static void rx(uint16_t h, const uint8_t *d, int n)
 
 // ------------------------------------------------------------------ GATT (operações à espera do fim)
 
+// 0.3.1: limpa um sinal antigo antes de começar uma operação. Na 0.3.0 o
+// sinal deixado por uma ligação que caiu fazia a operação seguinte "falhar"
+// logo, e a ponte desligava-se a si própria sem parar ("ligação fechada (534)").
+static void op_limpar(void)
+{
+    xSemaphoreTake(s_op, 0);
+}
+
 static int op_esperar(int ms)
 {
     if (xSemaphoreTake(s_op, pdMS_TO_TICKS(ms)) != pdTRUE) return BLE_HS_ETIMEOUT;
@@ -424,17 +441,58 @@ static uint16_t achar_cccd(int i)
     s_dsc_achado = 0;
     uint16_t fim = fim_do_canal(i);
     if (fim <= s_chr[i].val) return 0;
+    op_limpar();
     if (ble_gattc_disc_all_dscs(s_conn, s_chr[i].val, fim, cb_dsc, NULL) != 0) return 0;
     if (op_esperar(5000) != 0) return 0;
     return s_dsc_achado;
+}
+
+static bool erro_de_seguranca(int rc)
+{
+    return rc == BLE_HS_ATT_ERR(BLE_ATT_ERR_INSUFFICIENT_AUTHEN) ||
+           rc == BLE_HS_ATT_ERR(BLE_ATT_ERR_INSUFFICIENT_ENC) ||
+           rc == BLE_HS_ATT_ERR(BLE_ATT_ERR_INSUFFICIENT_KEY_SZ) ||
+           rc == BLE_HS_ATT_ERR(BLE_ATT_ERR_INSUFFICIENT_AUTHOR);
+}
+
+// 0.3.1: como o telefone, só pede o emparelhamento/cifra quando o tacógrafo o exige
+static bool pedir_seguranca(void)
+{
+    if (s_cifrado) return true;
+    fase("a emparelhar");
+    mudar_estado(E_LIGANDO, "a emparelhar: tacógrafo em Emparelhamento");
+    int rc = ble_gap_security_initiate(s_conn);
+    if (rc == BLE_HS_EALREADY) {
+        // já está a cifrar (o tacógrafo pediu): espera
+    } else if (rc != 0) {
+        char d[40];
+        snprintf(d, sizeof d, "emparelhar não começou (%d)", rc);
+        fase(d);
+        return false;
+    }
+    // até 90 s: dá tempo de confirmar o código com OK no tacógrafo
+    for (int i = 0; i < 900 && !s_cifrado && s_conn != BLE_HS_CONN_HANDLE_NONE; i++)
+        vTaskDelay(pdMS_TO_TICKS(100));
+    return s_cifrado;
 }
 
 static bool subscrever(uint16_t cccd, uint8_t props)
 {
     if (!cccd) return false;
     uint8_t v[2] = {(props & BLE_GATT_CHR_PROP_NOTIFY) ? 0x01 : 0x02, 0x00};
-    if (ble_gattc_write_flat(s_conn, cccd, v, 2, cb_escrita, (void *)1) != 0) return false;
-    return op_esperar(5000) == 0;
+    for (int t = 0; t < 2; t++) {
+        op_limpar();
+        if (ble_gattc_write_flat(s_conn, cccd, v, 2, cb_escrita, (void *)1) != 0) return false;
+        int rc = op_esperar(5000);
+        if (rc == 0) return true;
+        ESP_LOGW(TAG, "ligar avisos: %d", rc);
+        if (t == 0 && erro_de_seguranca(rc) && pedir_seguranca()) continue;
+        char d[40];
+        snprintf(d, sizeof d, "ligar avisos falhou (%d)", rc);
+        fase(d);
+        return false;
+    }
+    return false;
 }
 
 // procura os canais e liga os avisos; devolve false se não deu
@@ -442,9 +500,13 @@ static bool preparar_canais(void)
 {
     s_n_svc = s_n_chr = 0;
     s_h_fifo = s_h_fifo_cccd = s_h_cred = s_h_cred_cccd = 0;
+    fase("a ler os serviços");
+    op_limpar();
     if (ble_gattc_disc_all_svcs(s_conn, cb_svc, NULL) != 0 || op_esperar(8000) != 0) return false;
+    fase("a ler os canais");
     for (int k = 0; k < s_n_svc; k++) {
         if (s_conn == BLE_HS_CONN_HANDLE_NONE) return false;
+        op_limpar();
         if (ble_gattc_disc_all_chrs(s_conn, s_svc[k].ini, s_svc[k].fim, cb_chr, NULL) != 0) return false;
         if (op_esperar(8000) != 0) return false;
     }
@@ -454,9 +516,12 @@ static bool preparar_canais(void)
         if (!strcmp(s_chr[i].uuid, UUID_CREDITOS)) i_cred = i;
     }
     if (i_fifo < 0 || i_cred < 0) {
-        mudar_estado(E_ERRO, "sem canal de diagnóstico");
+        char d[40];
+        snprintf(d, sizeof d, "sem canal de diagnóstico (%d serv.)", s_n_svc);
+        fase(d);
         return false;
     }
+    fase("a ligar os avisos");
     s_h_fifo = s_chr[i_fifo].val;  s_p_fifo = s_chr[i_fifo].props;
     s_h_cred = s_chr[i_cred].val;  s_p_cred = s_chr[i_cred].props;
     s_h_cred_cccd = achar_cccd(i_cred);
@@ -465,10 +530,7 @@ static bool preparar_canais(void)
     if (!s_h_cred_cccd) s_h_cred_cccd = s_h_cred + 1;
     if (!s_h_fifo_cccd) s_h_fifo_cccd = s_h_fifo + 1;
     if (!subscrever(s_h_cred_cccd, s_p_cred)) ESP_LOGW(TAG, "avisos dos créditos não ligaram");
-    if (!subscrever(s_h_fifo_cccd, s_p_fifo)) {
-        mudar_estado(E_ERRO, "avisos do tacógrafo não ligaram");
-        return false;
-    }
+    if (!subscrever(s_h_fifo_cccd, s_p_fifo)) return false;
     return true;
 }
 
@@ -548,9 +610,9 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
         }
         s_conn = ev->connect.conn_handle;
         s_ligado_desde = esp_timer_get_time();
-        mudar_estado(E_LIGANDO, "a proteger a ligação");
-        // cifra a ligação (emparelha da primeira vez; depois usa a chave guardada)
-        if (ble_gap_security_initiate(s_conn) == BLE_HS_EALREADY) s_cifrado = true;
+        fase("ligado");
+        mudar_estado(E_LIGANDO, "ligado, a abrir os canais");
+        // 0.3.1: o emparelhamento só se pede se o tacógrafo o exigir (ver subscrever)
         return 0;
 
     case BLE_GAP_EVENT_ENC_CHANGE:
@@ -560,6 +622,11 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
             ESP_LOGI(TAG, "ligação cifrada");
         } else {
             ESP_LOGW(TAG, "cifrar falhou %d", ev->enc_change.status);
+            {
+                char d[40];
+                snprintf(d, sizeof d, "emparelhar falhou (%d)", ev->enc_change.status);
+                fase(d);
+            }
             // a chave guardada já não serve (o tacógrafo esqueceu-nos): apaga e volta a emparelhar
             if (ble_gap_conn_find(ev->enc_change.conn_handle, &desc) == 0)
                 ble_store_util_delete_peer(&desc.peer_id_addr);
@@ -616,15 +683,18 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
         s_conn = BLE_HS_CONN_HANDLE_NONE;
         s_pronto = false;
         s_cifrado = false;
+        s_a_preparar_falhou = false;
         s_pin_pendente = false;
         s_ocupado = false;
         s_creditos = -1;
         s_op_rc = BLE_HS_ENOTCONN;
         xSemaphoreGive(s_op);      // solta quem estiver à espera
         xSemaphoreGive(s_resp);
-        char d[40];
-        snprintf(d, sizeof d, "ligação fechada (%d)", r);
+        char d[48];
+        if (s_fase[0]) snprintf(d, sizeof d, "caiu (%d): %s", r, s_fase);
+        else snprintf(d, sizeof d, "ligação fechada (%d)", r);
         mudar_estado(E_ERRO, d);
+        s_fase[0] = 0;
         s_falhas++;
         tentar_daqui(s_falhas < 5 ? 5 : 30);
         return 0;
@@ -699,8 +769,8 @@ static void tarefa_tacho(void *a)
 {
     (void)a;
     while (true) {
-        // espera ligação cifrada
-        if (s_conn == BLE_HS_CONN_HANDLE_NONE || !s_cifrado || s_pronto) {
+        // espera a ligação
+        if (s_conn == BLE_HS_CONN_HANDLE_NONE || s_pronto || s_a_preparar_falhou) {
             if (s_pronto && s_conn != BLE_HS_CONN_HANDLE_NONE) {
                 // uma volta de pedidos: o estado (F903) a cada 4, a velocidade (F902) a cada 2
                 int respondidos = 0;
@@ -734,15 +804,21 @@ static void tarefa_tacho(void *a)
             }
             continue;
         }
-        // ligada e cifrada: prepara os canais
+        // ligada: prepara os canais
         mudar_estado(E_LIGANDO, "a abrir os canais");
         ble_gattc_exchange_mtu(s_conn, NULL, NULL);
         vTaskDelay(pdMS_TO_TICKS(300));
         if (!preparar_canais()) {
+            // desliga uma vez e espera que a ligação caia (não tenta de novo na mesma ligação)
+            s_a_preparar_falhou = true;
             if (s_conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
-            vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
+        {
+            struct ble_gap_conn_desc dsc;
+            if (ble_gap_conn_find(s_conn, &dsc) == 0) alvo_guardar(&dsc.peer_id_addr);
+        }
+        fase("a pedir créditos");
         // dá créditos ao tacógrafo (sem créditos ele não manda dados)
         s_creditos = -1;
         static const uint8_t dois = 0x02;
@@ -755,6 +831,7 @@ static void tarefa_tacho(void *a)
         char m[18];
         mac_txt(&s_alvo, m);
         mudar_estado(E_LIGADO, m);
+        fase("a receber dados");
         s_pronto = true;
     }
 }
@@ -863,8 +940,9 @@ static void tarefa_controlo(void *arg)
             if (s_tem_alvo) direto = !direto;
         }
         // ligado mas sem cifrar há mais de 60 s (código não confirmado): desiste e tenta de novo
-        if (s_conn != BLE_HS_CONN_HANDLE_NONE && !s_cifrado && !s_pin_pendente &&
-            agora - s_ligado_desde > 60000000) {
+        if (s_conn != BLE_HS_CONN_HANDLE_NONE && !s_pronto && !s_pin_pendente &&
+            agora - s_ligado_desde > 120000000) {
+            fase("demorou demais a abrir os canais");
             ESP_LOGW(TAG, "emparelhamento parado: a desligar");
             ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
             s_ligado_desde = agora;

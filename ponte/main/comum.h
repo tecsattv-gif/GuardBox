@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PONTE_VERSAO  "0.3.0"
+#define PONTE_VERSAO  "0.3.1"
 
 // Manda uma linha de texto à placa grande (o \n é acrescentado).
 void placa_linha(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
