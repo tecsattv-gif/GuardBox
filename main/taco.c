@@ -150,9 +150,12 @@ static int ev_slot_de(int64_t inicio)
     return -1;
 }
 
-static void ev_gravar(int64_t inicio)
+static void ev_gravar_de(int64_t inicio, const taco_evento_t *ev, int nev);
+static void ev_gravar(int64_t inicio) { ev_gravar_de(inicio, s_ev, s_nev); }
+
+static void ev_gravar_de(int64_t inicio, const taco_evento_t *ev, int nev)
 {
-    if (!s_part || s_nev == 0) return;
+    if (!s_part || nev <= 0) return;
     int slot = ev_slot_de(inicio);
     if (slot < 0) {   // setor vazio, ou o da jornada mais antiga
         int64_t mais_antiga = INT64_MAX;
@@ -165,10 +168,10 @@ static void ev_gravar(int64_t inicio)
     }
     if (slot < 0) return;
     static uint8_t buf[sizeof(reg_cab_t) + sizeof(taco_evento_t) * MAX_EV];
-    reg_cab_t c = {.magic = REG_MAGIC, .n = (uint32_t)s_nev, .inicio = inicio};
+    reg_cab_t c = {.magic = REG_MAGIC, .n = (uint32_t)nev, .inicio = inicio};
     memcpy(buf, &c, sizeof c);
-    memcpy(buf + sizeof c, s_ev, sizeof(taco_evento_t) * s_nev);
-    size_t tam = (sizeof c + sizeof(taco_evento_t) * s_nev + 15) & ~15u;
+    memcpy(buf + sizeof c, ev, sizeof(taco_evento_t) * nev);
+    size_t tam = (sizeof c + sizeof(taco_evento_t) * nev + 15) & ~15u;
     if (esp_partition_erase_range(s_part, (size_t)slot * SETOR, SETOR) != ESP_OK ||
         esp_partition_write(s_part, (size_t)slot * SETOR, buf, tam) != ESP_OK)
         ESP_LOGW(TAG, "nao consegui gravar o registo da jornada");
@@ -649,6 +652,72 @@ int taco_historico(taco_dia_t *out, int max)
     xSemaphoreGive(s_mx);
     return n;
 }
+
+// ------------------------------------------------------------------ apagar jornada (com desfazer)
+static struct {
+    bool tem;
+    taco_dia_t d;
+    taco_evento_t ev[MAX_EV];
+    int nev;
+    bool tirou_ext, tirou_red;
+} s_apagada;
+
+bool taco_apagar_jornada(int64_t inicio)
+{
+    bool ok = false;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    for (int i = 0; i < s_nhist; i++) {
+        if (s_hist[i].inicio != inicio) continue;
+        taco_dia_t d = s_hist[i];
+        s_apagada.tem = true;
+        s_apagada.d = d;
+        s_apagada.nev = ev_ler(d.inicio, s_apagada.ev, MAX_EV);
+        // se era desta semana, devolve a extensão de 10 h / o descanso reduzido que usou
+        bool desta = semana_de(d.inicio) == s.semana;
+        s_apagada.tirou_ext = desta && d.cond > H(9) && s.ext_usadas > 0;
+        s_apagada.tirou_red = desta && d.fim - d.inicio > H(13) && s.red_usados > 0;
+        if (s_apagada.tirou_ext) s.ext_usadas--;
+        if (s_apagada.tirou_red) s.red_usados--;
+        ev_apagar(d.inicio);
+        memmove(&s_hist[i], &s_hist[i + 1], sizeof(taco_dia_t) * (s_nhist - i - 1));
+        s_nhist--;
+        // a última jornada que se pode reabrir passa a ser a que ficou em primeiro
+        if (i == 0 && !s.aberta) s.fim_anterior = s_nhist ? s_hist[0].fim : 0;
+        guardar();
+        ok = true;
+        ESP_LOGI(TAG, "jornada apagada");
+        break;
+    }
+    xSemaphoreGive(s_mx);
+    return ok;
+}
+
+bool taco_desfazer_apagar(void)
+{
+    bool ok = false;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    if (s_apagada.tem) {
+        taco_dia_t d = s_apagada.d;
+        if (s_nhist == MAX_HIST) { ev_apagar(s_hist[MAX_HIST - 1].inicio); s_nhist--; }
+        int i = 0;   // mais recente primeiro
+        while (i < s_nhist && s_hist[i].inicio > d.inicio) i++;
+        memmove(&s_hist[i + 1], &s_hist[i], sizeof(taco_dia_t) * (s_nhist - i));
+        s_hist[i] = d;
+        s_nhist++;
+        ev_gravar_de(d.inicio, s_apagada.ev, s_apagada.nev);
+        if (s_apagada.tirou_ext) s.ext_usadas++;
+        if (s_apagada.tirou_red) s.red_usados++;
+        if (i == 0 && !s.aberta) s.fim_anterior = d.fim;
+        s_apagada.tem = false;
+        guardar();
+        ok = true;
+        ESP_LOGI(TAG, "jornada reposta");
+    }
+    xSemaphoreGive(s_mx);
+    return ok;
+}
+
+void taco_esquecer_apagada(void) { s_apagada.tem = false; }
 
 int taco_eventos(int idx, taco_dia_t *dia, taco_evento_t *out, int max)
 {

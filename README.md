@@ -139,6 +139,7 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.10** – **apagar jornada.** Na tela de detalhe de uma jornada do histórico (TacoGuard → Jornadas → tocar numa) há o botão vermelho **Apagar**, no canto de cima à direita. Pede confirmação; depois de apagar aparece em baixo "Jornada apagada" com o botão **Desfazer** durante 8 s. Apaga o resumo e o registo do que se fez. Se a jornada era desta semana, devolve a extensão de 10 h ou o descanso reduzido que ela tinha gastado. A jornada aberta não tem o botão: primeiro encerra-se, depois apaga-se.
 - **v0.8.9** – **correção: "pausas 499240h" na jornada.**
   - Logo a seguir a ligar a placa, antes de o GPS dar a hora, o motor tinha "parado desde" = 0. Se nesse momento se tocava em Pausa (no cartão "Camião parado" ou nos botões do TacoGuard), o tempo "desde 1970" passava do martelo para a pausa: a pausa ficava com ~499240 h e o martelo a 0h00.
   - Agora a escolha de pausa/martelo/carga só vale depois de o GPS dar a hora, e o cartão "Camião parado" só aparece a partir daí.

@@ -1245,6 +1245,73 @@ static const char *s_dsem[] = {"Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"}
 
 static void voltar_taco_jd(lv_event_t *e) { (void)e; ir_para(s_taco, false); }
 
+// ---- apagar uma jornada do histórico: confirmação e 8 s para desfazer
+static lv_obj_t *s_jd_apagar, *s_desf;
+static lv_timer_t *s_desf_tm;
+static int64_t s_jd_inicio_utc = 0;
+static int s_jd_idx = -1;
+
+static void desf_fim(lv_timer_t *t)
+{
+    (void)t;
+    s_desf_tm = NULL;
+    taco_esquecer_apagada();
+    if (s_desf) lv_obj_add_flag(s_desf, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void desf_cb(lv_event_t *e)
+{
+    (void)e;
+    taco_desfazer_apagar();
+    if (s_desf_tm) { lv_timer_del(s_desf_tm); s_desf_tm = NULL; }
+    lv_obj_add_flag(s_desf, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void mostrar_desfazer(void)
+{
+    if (!s_desf) {
+        s_desf = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(s_desf);
+        lv_obj_set_size(s_desf, 560, 76);
+        lv_obj_align(s_desf, LV_ALIGN_BOTTOM_MID, 0, -14);
+        lv_obj_set_style_bg_color(s_desf, COR_CARTAO, 0);
+        lv_obj_set_style_bg_opa(s_desf, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(s_desf, COR_VERMELHO, 0);
+        lv_obj_set_style_border_width(s_desf, 3, 0);
+        lv_obj_set_style_radius(s_desf, 18, 0);
+        lv_obj_set_style_pad_all(s_desf, 10, 0);
+        lv_obj_set_style_shadow_width(s_desf, 30, 0);
+        lv_obj_set_style_shadow_color(s_desf, lv_color_black(), 0);
+        lv_obj_clear_flag(s_desf, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *l = rotulo(s_desf, &gb_font_24, COR_TEXTO, "Jornada apagada");
+        lv_obj_align(l, LV_ALIGN_LEFT_MID, 8, 0);
+        lv_obj_t *b = botao(s_desf, &gb_font_24, "Desfazer", 180, 54, desf_cb);
+        lv_obj_set_style_text_color(lv_obj_get_child(b, 0), COR_DESTAQUE, 0);
+        lv_obj_align(b, LV_ALIGN_RIGHT_MID, 0, 0);
+    }
+    lv_obj_clear_flag(s_desf, LV_OBJ_FLAG_HIDDEN);
+    if (s_desf_tm) lv_timer_del(s_desf_tm);
+    s_desf_tm = lv_timer_create(desf_fim, 8000, NULL);
+    lv_timer_set_repeat_count(s_desf_tm, 1);
+}
+
+static void jd_apagar_sim(void)
+{
+    if (s_jd_idx < 0) return;
+    if (taco_apagar_jornada(s_jd_inicio_utc)) {
+        ir_para(s_taco, false);
+        mostrar_desfazer();
+    }
+}
+
+static void jd_apagar_cb(lv_event_t *e)
+{
+    (void)e;
+    static char txt[120];
+    snprintf(txt, sizeof txt, "Apagar a jornada\n%s?\nPode desfazer nos 8 s seguintes.", lv_label_get_text(s_jd_tit));
+    confirmar("Apagar jornada", txt, jd_apagar_sim);
+}
+
 static void data_local(int64_t utc, int *dsem, int *dia, int *mes)
 {
     int64_t z = config_hora_local(utc) / 86400;
@@ -1303,6 +1370,10 @@ static void abrir_jornada(int idx)
     fmt_hora(f, sizeof f, d.fim);
     snprintf(b, sizeof b, "%s %d/%02d  •  %s–%s%s", s_dsem[ds], dia, mes, a, idx < 0 ? "agora" : f, idx < 0 ? " (aberta)" : "");
     lv_label_set_text(s_jd_tit, b);
+    s_jd_idx = idx;
+    s_jd_inicio_utc = d.inicio;
+    if (idx < 0) lv_obj_add_flag(s_jd_apagar, LV_OBJ_FLAG_HIDDEN);   // a jornada aberta não se apaga
+    else lv_obj_clear_flag(s_jd_apagar, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(s_jd_ini, a);
     lv_label_set_text(s_jd_fim, idx < 0 ? "agora" : f);
 
@@ -1376,6 +1447,13 @@ static void criar_jornada_tela(void)
     botao_voltar(s_jd, voltar_taco_jd);
     s_jd_tit = rotulo(s_jd, &gb_font_24, COR_TEXTO, "");
     lv_obj_align(s_jd_tit, LV_ALIGN_TOP_LEFT, 186, 22);
+    lv_obj_set_width(s_jd_tit, 460);
+    lv_label_set_long_mode(s_jd_tit, LV_LABEL_LONG_DOT);
+    s_jd_apagar = botao(s_jd, &gb_font_24, "Apagar", 130, 52, jd_apagar_cb);
+    lv_obj_set_style_bg_color(s_jd_apagar, COR_CARTAO, 0);
+    lv_obj_set_style_bg_color(s_jd_apagar, COR_VERMELHO, LV_STATE_PRESSED);
+    lv_obj_set_style_text_color(lv_obj_get_child(s_jd_apagar, 0), COR_VERMELHO, 0);
+    lv_obj_align(s_jd_apagar, LV_ALIGN_TOP_RIGHT, -16, 10);
     s_jd_rol = lista_rola(s_jd, 408);
 
     lv_obj_t *c = cartao_l(s_jd_rol, 116, "Linha do tempo");

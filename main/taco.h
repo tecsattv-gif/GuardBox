@@ -54,6 +54,9 @@ void taco_reabrir_jornada(void);
 void taco_definir_atividade(taco_ativ_t a);   // pausa / martelo / carga (com o camião parado)
 void taco_infracao_velocidade(void);
 int  taco_historico(taco_dia_t *out, int max); // mais recente primeiro
+bool taco_apagar_jornada(int64_t inicio);      // apaga do histórico (a jornada aberta não)
+bool taco_desfazer_apagar(void);               // repõe a última apagada
+void taco_esquecer_apagada(void);              // fim do tempo para desfazer
 
 // registo do que se fez na jornada: mudanças de atividade e infrações
 enum { TEV_INFR_VEL = 10, TEV_INFR_PAUSA = 11, TEV_INFR_DIA = 12 };
