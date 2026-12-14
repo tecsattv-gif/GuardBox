@@ -139,6 +139,10 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.9** – **correção: "pausas 499240h" na jornada.**
+  - Logo a seguir a ligar a placa, antes de o GPS dar a hora, o motor tinha "parado desde" = 0. Se nesse momento se tocava em Pausa (no cartão "Camião parado" ou nos botões do TacoGuard), o tempo "desde 1970" passava do martelo para a pausa: a pausa ficava com ~499240 h e o martelo a 0h00.
+  - Agora a escolha de pausa/martelo/carga só vale depois de o GPS dar a hora, e o cartão "Camião parado" só aparece a partir daí.
+  - Reparo automático: ao ligar, se os totais de uma jornada (aberta ou já no histórico) não cabem na amplitude, o martelo e as pausas são refeitos a partir do registo do que se fez (linha do tempo).
 - **v0.8.8** – **tacógrafo pelo telefone (ponte 0.4.0).**
   - Nos testes o DTCO 4.1 nunca aceitou emparelhar com a ponte (erro 13 = não responde ao pedido, erro 7 = corta a ligação), mas aceita o telefone, onde a app TacoGuard já recebe os dados ao vivo. Agora a app TacoGuard (1.16.0) serve esses dados na rede do hotspot (`http://<telefone>:47800/`) e a ponte pede-os de 2 em 2 s ao telefone (o "gateway" do Wi-Fi dela) e passa-os à placa como `$GB,TD`. O GuardBox mostra-os como antes: cartão da ponte, título do cartão TacoGuard no painel e ícone do tacógrafo **verde**.
   - A ponte deixou de usar Bluetooth (o código BLE fica guardado, desligado) para não ocupar o tacógrafo, que só aceita uma ligação. Os botões Escrever PIN / Procurar agora / Esquecer tacógrafo deixam de ter efeito.

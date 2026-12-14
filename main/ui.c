@@ -2231,7 +2231,7 @@ static void atualizar_extra(lv_timer_t *tm)
     }
 
     // camião parado com a jornada aberta: escolher pausa/martelo/carga
-    bool ver_pa = t.aberta && t.parado && t.parado_desde != s_pa_fechado && t.atividade == TACO_MARTELO;
+    bool ver_pa = t.aberta && t.tem_hora && t.parado_desde >= t.inicio && t.parado && t.parado_desde != s_pa_fechado && t.atividade == TACO_MARTELO;
     if (ver_pa) {
         fmt_hm(x, sizeof x, (int32_t)(t.agora - t.parado_desde));
         snprintf(b, sizeof b, "Camião parado há %s: em martelo", x);

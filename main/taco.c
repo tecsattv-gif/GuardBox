@@ -194,6 +194,74 @@ static void ev_apagar(int64_t inicio)
     if (slot >= 0) esp_partition_erase_range(s_part, (size_t)slot * SETOR, SETOR);
 }
 
+// ------------------------------------------------------------------ reparo dos totais
+// Até à 0.8.8, tocar em Pausa logo a seguir a ligar a placa (antes de o GPS dar a
+// hora) passava o tempo "desde 1970" do martelo para a pausa (ex.: pausas 499240h).
+// Se os totais não cabem na amplitude, refazem-se a partir do registo da jornada.
+static bool totais_estragados(int32_t cond, int32_t trab, int32_t pausa, int32_t amp)
+{
+    if (cond < 0 || trab < 0 || pausa < 0) return true;
+    return (int64_t)cond + trab + pausa > (int64_t)amp + 120;
+}
+
+static void reparar_totais(const taco_evento_t *ev, int n, int32_t amp,
+                           int32_t *cond, int32_t *trab, int32_t *pausa)
+{
+    if (amp < 0) amp = 0;
+    if (*cond < 0) *cond = 0;
+    if (*cond > amp) *cond = amp;
+    int32_t tot[5] = {0};
+    int32_t t0 = 0;
+    int ativ = -1;
+    for (int i = 0; i <= n; i++) {
+        if (i < n && ev[i].tipo >= 10) continue;
+        int32_t t1 = i == n ? amp : ev[i].t;
+        if (t1 > amp) t1 = amp;
+        if (t1 < t0) t1 = t0;
+        if (ativ >= 0 && ativ < 5) tot[ativ] += t1 - t0;
+        if (i == n) break;
+        t0 = t1;
+        ativ = ev[i].tipo;
+    }
+    if (n > 0) {
+        *trab = tot[TACO_MARTELO] + tot[TACO_CARGA];
+        *pausa = tot[TACO_PAUSA];
+    } else {   // sem registo: o martelo fica, a pausa é o resto
+        if (*trab < 0 || *trab > amp - *cond) *trab = amp - *cond;
+        *pausa = amp - *cond - *trab;
+    }
+    if ((int64_t)*cond + *trab + *pausa > amp) {   // o registo não bate certo: a pausa é o resto
+        *pausa = amp - *cond - *trab;
+        if (*pausa < 0) { *pausa = 0; *trab = amp - *cond; }
+    }
+    ESP_LOGW(TAG, "totais reparados: cond %ld trab %ld pausa %ld (amplitude %ld)",
+             (long)*cond, (long)*trab, (long)*pausa, (long)amp);
+}
+
+static void reparar_historico(void)
+{
+    static taco_evento_t ev[MAX_EV];
+    bool mudou = false;
+    for (int i = 0; i < s_nhist; i++) {
+        taco_dia_t *d = &s_hist[i];
+        int32_t amp = (int32_t)(d->fim - d->inicio);
+        if (!totais_estragados(d->cond, d->trab, d->pausa, amp)) continue;
+        int n = ev_ler(d->inicio, ev, MAX_EV);
+        reparar_totais(ev, n, amp, &d->cond, &d->trab, &d->pausa);
+        mudou = true;
+    }
+    if (mudou) guardar();
+}
+
+static void reparar_aberta(int64_t agora)
+{
+    if (!s.aberta || agora <= s.inicio) return;
+    int32_t amp = (int32_t)(agora - s.inicio);
+    if (!totais_estragados(s.cond_dia, s.trab_dia, s.pausa_dia, amp)) return;
+    reparar_totais(s_ev, s_nev, amp, &s.cond_dia, &s.trab_dia, &s.pausa_dia);
+    guardar();
+}
+
 // ------------------------------------------------------------------ regras
 static int32_t semana_de(int64_t utc)   // semana que começa à segunda-feira 00:00 (hora local)
 {
@@ -347,6 +415,7 @@ static void tarefa(void *arg)
                 }
             }
             s.ultimo_t = agora;
+            reparar_aberta(agora);
             verificar_semana(agora);
             s_parado = true;
             s_parado_desde = agora;
@@ -393,6 +462,7 @@ void taco_iniciar(void)
     carregar();
     s_part = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "storage");
     ESP_LOGI(TAG, "registo das jornadas: %s", s_part ? "ok" : "sem particao storage");
+    reparar_historico();
     xTaskCreate(tarefa, "taco", 4096, NULL, 4, NULL);
 }
 
@@ -541,7 +611,9 @@ void taco_definir_atividade(taco_ativ_t a)
 {
     if (a != TACO_PAUSA && a != TACO_MARTELO && a != TACO_CARGA) return;
     xSemaphoreTake(s_mx, portMAX_DELAY);
-    if (s.aberta && s_parado) {
+    // sem a hora do GPS (logo a seguir a ligar) "parado desde" ainda não vale nada:
+    // era daqui que vinham as pausas de 499240 h
+    if (s.aberta && s_parado && s_tem_hora && s_parado_desde >= s.inicio && s_parado_desde <= s.ultimo_t) {
         // a escolha vale desde que parou (se ainda estava no martelo automático)
         int64_t desde = (s.atividade == TACO_MARTELO && s.inicio_ativ >= s_parado_desde) ? s_parado_desde : s.ultimo_t;
         if (desde == s_parado_desde && s.atividade == TACO_MARTELO && a != TACO_MARTELO) {
