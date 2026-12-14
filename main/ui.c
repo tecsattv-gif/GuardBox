@@ -92,7 +92,7 @@ static lv_obj_t *tela_nova(void)
 
 // ---------------------------------------------------------------- painel
 static lv_obj_t *s_painel;
-static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt;
+static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt, *s_net;
 static lv_obj_t *s_estado, *s_hdop, *s_pos, *s_aviso, *s_aviso_txt, *s_aviso_num;
 static lv_obj_t *s_lim_valor;
 static int64_t   s_acima_desde = 0;   // quando passou do limite (us), 0 = não está acima
@@ -160,6 +160,20 @@ static void atualizar_painel(lv_timer_t *t)
     gps_get(&g);
     int64_t agora = esp_timer_get_time();
     bool sem_dados = g.last_update_us == 0 || (agora - g.last_update_us) > 3000000;
+
+    // ícone da internet (Wi-Fi da ponte ou do C6), 1 vez por segundo
+    static int s_net_tic = 0;
+    static int s_net_ant = -1;
+    if (s_net && ++s_net_tic >= 10) {
+        s_net_tic = 0;
+        wifi_estado_t w = wifi_estado();
+        int e = (w == WIFI_LIGADO) ? 2 : (w == WIFI_A_LIGAR) ? 1 : 0;
+        if (e != s_net_ant) {
+            s_net_ant = e;
+            lv_obj_set_style_text_color(s_net, e == 2 ? COR_DESTAQUE : e == 1 ? COR_AMARELO : COR_FRACO, 0);
+            lv_obj_set_style_opa(s_net, e == 0 ? LV_OPA_40 : LV_OPA_COVER, 0);
+        }
+    }
 
     // satélites
     char buf[64];
@@ -791,6 +805,10 @@ static void criar_painel(void)
     lv_obj_align(nome, LV_ALIGN_TOP_LEFT, 22, 14);
     s_hora = rotulo(s_painel, &gb_font_34, COR_TEXTO, "--:--");
     lv_obj_align(s_hora, LV_ALIGN_TOP_MID, -110, 8);
+    // internet: verde = ligado, amarelo = a ligar, cinzento apagado = sem internet
+    s_net = rotulo(s_painel, &lv_font_montserrat_20, COR_FRACO, LV_SYMBOL_WIFI);
+    lv_obj_align(s_net, LV_ALIGN_TOP_RIGHT, -140, 18);
+    lv_obj_set_style_opa(s_net, LV_OPA_40, 0);
     lv_obj_t *ico = rotulo(s_painel, &lv_font_montserrat_20, COR_DESTAQUE, LV_SYMBOL_GPS);
     lv_obj_align(ico, LV_ALIGN_TOP_RIGHT, -96, 18);
     s_sats = rotulo(s_painel, &gb_font_24, COR_TEXTO, "–");
