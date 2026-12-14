@@ -41,6 +41,16 @@ static ponte_rede_t s_redes[MAX_REDES];
 static int s_n_redes = 0;
 static volatile bool s_procurando = false;
 
+// dados do tacógrafo: último valor de cada DID
+#define MAX_TD 32
+static struct { uint16_t did; uint8_t n; uint8_t v[12]; int64_t t; } s_td[MAX_TD];
+static int s_n_td = 0;
+
+// atualização da ponte pedida pela placa
+static char s_auto_tag[24] = "";
+static bool s_auto_enviado = false;
+static volatile int64_t s_ota_pausa_ate = 0;   // até lá, os pedidos à internet esperam
+
 // pedido HTTP em curso (um de cada vez)
 static SemaphoreHandle_t s_http_mx, s_http_fim;
 static volatile int s_req_id = 0;
@@ -68,6 +78,38 @@ static void b64(const void *in, size_t n, char *out, size_t max)
     size_t k = 0;
     if (mbedtls_base64_encode((unsigned char *)out, max, &k, in, n) != 0) k = 0;
     out[k] = 0;
+}
+
+static int hexv(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+// TD,<did>,<hex>  (com s_mx já tomado)
+static void guardar_td(const char *c)
+{
+    uint16_t did = (uint16_t)strtoul(c, NULL, 16);
+    const char *h = strchr(c, ',');
+    if (!h) return;
+    h++;
+    int i = 0;
+    for (; i < s_n_td; i++) if (s_td[i].did == did) break;
+    if (i == s_n_td) {
+        if (s_n_td >= MAX_TD) return;
+        s_n_td++;
+    }
+    s_td[i].did = did;
+    int n = 0;
+    for (; h[0] && h[1] && n < (int)sizeof s_td[i].v; h += 2) {
+        int a = hexv(h[0]), b = hexv(h[1]);
+        if (a < 0 || b < 0) break;
+        s_td[i].v[n++] = (uint8_t)(a << 4 | b);
+    }
+    s_td[i].n = (uint8_t)n;
+    s_td[i].t = esp_timer_get_time();
 }
 
 static void gravar_sd(const char *hex)
@@ -128,6 +170,7 @@ static void tratar(char *l)
         snprintf(s_info.estado, sizeof s_info.estado, "%s", est);
         snprintf(s_info.detalhe, sizeof s_info.detalhe, "%s", det ? det : "");
         if (strcmp(est, "PIN") != 0) s_info.pede_pin = false;
+        if (!strcmp(est, "LIGADO") || !strcmp(est, "PROCURA")) s_info.numero[0] = 0;   // código já usado
         if (!strcmp(est, "PROCURA")) s_info.vistos[0] = 0;
     } else if (!strncmp(c, "PIN?", 4)) {
         s_info.pede_pin = true;
@@ -139,6 +182,8 @@ static void tratar(char *l)
         size_t u = strlen(s_info.vistos);
         if (u + strlen(nome) + 4 < sizeof s_info.vistos)
             snprintf(s_info.vistos + u, sizeof s_info.vistos - u, "%s%s", u ? ", " : "", nome);
+    } else if (!strncmp(c, "TD,", 3)) {
+        guardar_td(c + 3);
     } else if (!strncmp(c, "DAD,", 4)) {
         const char *hex = c + 4;
         s_info.bytes += strlen(hex) / 2;
@@ -193,10 +238,15 @@ static void tratar(char *l)
     } else if (!strncmp(c, "OEST,", 5)) {
         char *e = c + 5, *p = strchr(e, ',');
         if (p) *p++ = 0;
-        if (!strcmp(e, "BAIXA")) snprintf(s_info.ota, sizeof s_info.ota, "a atualizar %s%%", p ? p : "?");
-        else if (!strcmp(e, "OK")) snprintf(s_info.ota, sizeof s_info.ota, "atualizada");
-        else if (!strcmp(e, "ERRO")) snprintf(s_info.ota, sizeof s_info.ota, "atualização falhou");
-        else s_info.ota[0] = 0;
+        if (!strcmp(e, "BAIXA")) {
+            snprintf(s_info.ota, sizeof s_info.ota, "a atualizar %s%%", p ? p : "?");
+            s_ota_pausa_ate = esp_timer_get_time() + 40000000;
+        } else {
+            if (!strcmp(e, "OK")) snprintf(s_info.ota, sizeof s_info.ota, "atualizada");
+            else if (!strcmp(e, "ERRO")) snprintf(s_info.ota, sizeof s_info.ota, "atualização falhou");
+            else s_info.ota[0] = 0;
+            s_ota_pausa_ate = 0;
+        }
     }
     xSemaphoreGive(s_mx);
 }
@@ -248,6 +298,13 @@ static void tarefa(void *arg)
         if (agora - ult_sync > 1000000) {
             ult_sync = agora;
             sincronizar_wifi();
+            // 90 s depois de arrancar (com a ponte no Wi-Fi), pede-lhe que se atualize
+            // para a mesma versão do GuardBox; ela não regrava se já a tiver.
+            if (s_auto_tag[0] && !s_auto_enviado && agora > 90000000 && ponte_wifi_ligado() && !s_req_id) {
+                s_auto_enviado = true;
+                s_ota_pausa_ate = agora + 60000000;
+                ponte_atualizar_ponte(s_auto_tag);
+            }
         }
     }
 }
@@ -363,6 +420,8 @@ int ponte_http(const char *metodo, const char *url, const char *corpo,
 {
     if (tamanho) *tamanho = -1;
     if (!s_iniciada || !ponte_wifi_ligado()) return -1;
+    // a ponte está a atualizar-se: não lhe pede nada agora (tenta-se mais tarde)
+    if (esp_timer_get_time() < s_ota_pausa_ate) return -1;
     xSemaphoreTake(s_http_mx, portMAX_DELAY);
     static int id = 0;
     id = id % 9999 + 1;
@@ -416,4 +475,46 @@ void ponte_atualizar_ponte(const char *tag)
     char l[48];
     snprintf(l, sizeof l, "$GB,OTA,%s", tag);
     enviar(l);
+}
+
+void ponte_auto_atualizar(const char *tag)
+{
+    snprintf(s_auto_tag, sizeof s_auto_tag, "%s", tag);
+}
+
+// ------------------------------------------------------------------ dados do tacógrafo
+
+int ponte_tacho_valor(uint16_t did, uint8_t *out, int max, int max_s)
+{
+    if (!s_mx) return 0;
+    int n = 0;
+    int64_t agora = esp_timer_get_time();
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    for (int i = 0; i < s_n_td; i++) {
+        if (s_td[i].did != did) continue;
+        if (agora - s_td[i].t <= (int64_t)max_s * 1000000) {
+            n = s_td[i].n < max ? s_td[i].n : max;
+            memcpy(out, s_td[i].v, n);
+        }
+        break;
+    }
+    xSemaphoreGive(s_mx);
+    return n;
+}
+
+bool ponte_tacho_minutos(uint16_t did, int *min)
+{
+    uint8_t v[4];
+    if (ponte_tacho_valor(did, v, sizeof v, 180) != 2) return false;
+    int n = v[0] << 8 | v[1];
+    if (n >= 0xFB00) return false;
+    *min = n;
+    return true;
+}
+
+int ponte_tacho_atividade(void)
+{
+    uint8_t v[2];
+    if (ponte_tacho_valor(0xF903, v, sizeof v, 120) < 1) return -1;
+    return v[0] <= 3 ? v[0] : -1;
 }

@@ -24,7 +24,7 @@
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.8.2"
+#define GUARDBOX_VERSION "0.8.3"
 
 // diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
 // está. Se a tela travar, a última linha mostra onde.
@@ -80,6 +80,7 @@ void app_main(void)
     gps_start();
     taco_iniciar();
     ponte_iniciar();   // ESP32 da ponte Bluetooth do tacógrafo
+    ponte_auto_atualizar("v" GUARDBOX_VERSION);
 
     // SpeedGuard: radares, avisos e parks (antes das telas, que leem o estado)
     board_p4_boot_step = "radar";

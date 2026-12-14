@@ -27,6 +27,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_event.h"
 #include "esp_netif.h"
@@ -36,6 +37,7 @@
 #include "esp_http_client.h"
 #include "esp_https_ota.h"
 #include "esp_ota_ops.h"
+#include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_rom_crc.h"
 #include "mbedtls/base64.h"
@@ -166,6 +168,9 @@ typedef struct {
 } pedido_t;
 
 static pedido_t *s_montar = NULL;          // pedido a chegar da placa
+// 0.3.0: uma ligação segura (TLS) de cada vez. Sem PSRAM não há memória para
+// duas: a atualização da ponte falhava quando a placa fazia pedidos ao mesmo tempo.
+static SemaphoreHandle_t s_tls;
 static QueueHandle_t s_fila;
 
 typedef struct {
@@ -209,7 +214,9 @@ static void executar(pedido_t *p)
 {
     envio_t e = {.id = p->id};
     int st = -1;
-    if (s_w == W_LIGADO) {
+    // durante a atualização da ponte os pedidos da placa esperam (até 20 s) ou falham
+    bool tls = xSemaphoreTake(s_tls, pdMS_TO_TICKS(20000)) == pdTRUE;
+    if (tls && s_w == W_LIGADO) {
         esp_http_client_config_t cfg = {
             .url = p->url,
             .crt_bundle_attach = esp_crt_bundle_attach,
@@ -236,6 +243,7 @@ static void executar(pedido_t *p)
             esp_http_client_cleanup(c);
         }
     }
+    if (tls) xSemaphoreGive(s_tls);
     placa_linha("$GB,RSE,%d,%d,%d", p->id, st, e.total);
 }
 
@@ -264,6 +272,45 @@ static void tarefa_http(void *a)
 static char s_ota_tag[32];
 static volatile bool s_ota_a_correr = false;
 
+static esp_err_t ota_uma_vez(const char *url, bool *igual)
+{
+    esp_http_client_config_t http = {
+        .url = url,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+        .timeout_ms = 30000,
+        .buffer_size = 4096,
+        .buffer_size_tx = 2048,
+        .keep_alive_enable = true,
+        .max_redirection_count = 5,
+    };
+    esp_https_ota_config_t cfg = {.http_config = &http};
+    esp_https_ota_handle_t o = NULL;
+    *igual = false;
+    xSemaphoreTake(s_tls, portMAX_DELAY);
+    ESP_LOGI(TAG, "memória livre antes da atualização: %u", (unsigned)esp_get_free_heap_size());
+    esp_err_t e = esp_https_ota_begin(&cfg, &o);
+    if (e == ESP_OK) {
+        // a versão publicada já é a que está a correr: não regrava
+        esp_app_desc_t nova;
+        if (esp_https_ota_get_img_desc(o, &nova) == ESP_OK &&
+            !strcmp(nova.version, esp_app_get_description()->version)) {
+            esp_https_ota_abort(o);
+            xSemaphoreGive(s_tls);
+            *igual = true;
+            return ESP_OK;
+        }
+        int total = esp_https_ota_get_image_size(o), ult_p = -1;
+        while ((e = esp_https_ota_perform(o)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
+            int pr = total > 0 ? esp_https_ota_get_image_len_read(o) * 100 / total : 0;
+            if (pr / 10 != ult_p / 10) { ult_p = pr; placa_linha("$GB,OEST,BAIXA,%d", pr); }
+        }
+        if (e == ESP_OK && esp_https_ota_is_complete_data_received(o)) e = esp_https_ota_finish(o);
+        else { esp_https_ota_abort(o); if (e == ESP_OK) e = ESP_FAIL; }
+    }
+    xSemaphoreGive(s_tls);
+    return e;
+}
+
 static void tarefa_ota(void *a)
 {
     (void)a;
@@ -277,30 +324,18 @@ static void tarefa_ota(void *a)
         vTaskDelete(NULL);
         return;
     }
-    for (int i = 0; i < 60 && s_w != W_LIGADO; i++) vTaskDelay(pdMS_TO_TICKS(1000));
     char url[160];
     snprintf(url, sizeof url, URL_OTA, s_ota_tag);
-    ESP_LOGI(TAG, "a atualizar a ponte: %s", url);
-    esp_http_client_config_t http = {
-        .url = url,
-        .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms = 30000,
-        .buffer_size = 4096,
-        .buffer_size_tx = 2048,
-        .keep_alive_enable = true,
-        .max_redirection_count = 5,
-    };
-    esp_https_ota_config_t cfg = {.http_config = &http};
-    esp_https_ota_handle_t o = NULL;
-    esp_err_t e = esp_https_ota_begin(&cfg, &o);
-    if (e == ESP_OK) {
-        int total = esp_https_ota_get_image_size(o), ult_p = -1;
-        while ((e = esp_https_ota_perform(o)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
-            int pr = total > 0 ? esp_https_ota_get_image_len_read(o) * 100 / total : 0;
-            if (pr / 10 != ult_p / 10) { ult_p = pr; placa_linha("$GB,OEST,BAIXA,%d", pr); }
-        }
-        if (e == ESP_OK && esp_https_ota_is_complete_data_received(o)) e = esp_https_ota_finish(o);
-        else { esp_https_ota_abort(o); if (e == ESP_OK) e = ESP_FAIL; }
+    esp_err_t e = ESP_FAIL;
+    bool igual = false;
+    // até 3 tentativas, com pausa entre elas
+    for (int t = 0; t < 3; t++) {
+        for (int i = 0; i < 60 && s_w != W_LIGADO; i++) vTaskDelay(pdMS_TO_TICKS(1000));
+        ESP_LOGI(TAG, "a atualizar a ponte (tentativa %d): %s", t + 1, url);
+        e = ota_uma_vez(url, &igual);
+        if (e == ESP_OK) break;
+        ESP_LOGE(TAG, "atualização falhou: %s", esp_err_to_name(e));
+        vTaskDelay(pdMS_TO_TICKS(20000));
     }
     if (e == ESP_OK) {
         if (nvs_open("rede", NVS_READWRITE, &h) == ESP_OK) {
@@ -308,11 +343,16 @@ static void tarefa_ota(void *a)
             nvs_commit(h);
             nvs_close(h);
         }
+        if (igual) {
+            placa_linha("$GB,OEST,IGUAL,100");
+            s_ota_a_correr = false;
+            vTaskDelete(NULL);
+            return;
+        }
         placa_linha("$GB,OEST,OK,100");
         vTaskDelay(pdMS_TO_TICKS(500));
         esp_restart();
     }
-    ESP_LOGE(TAG, "atualização falhou: %s", esp_err_to_name(e));
     placa_linha("$GB,OEST,ERRO,0");
     s_ota_a_correr = false;
     vTaskDelete(NULL);
@@ -404,6 +444,7 @@ void rede_iniciar(void)
 {
     wifi_ler();
     s_fila = xQueueCreate(2, sizeof(pedido_t *));
+    s_tls = xSemaphoreCreateMutex();
     const esp_timer_create_args_t t = {.callback = retry_cb, .name = "wretry"};
     esp_timer_create(&t, &s_retry);
 

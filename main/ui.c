@@ -1132,6 +1132,20 @@ static void criar_pin_tela(void)
     lv_obj_add_event_cb(kb, pin_ok, LV_EVENT_READY, NULL);
 }
 
+static const char *tacho_ativ_txt(int a)
+{
+    static const char *T[] = {"Descanso", "Disponível", "Trabalho", "Condução"};
+    return a >= 0 && a <= 3 ? T[a] : "–";
+}
+
+// "0h21" de um dado de minutos do tacógrafo, ou "–"
+static void tacho_hm(char *b, size_t n, uint16_t did)
+{
+    int m;
+    if (ponte_tacho_minutos(did, &m)) snprintf(b, n, "%dh%02d", m / 60, m % 60);
+    else snprintf(b, n, "–");
+}
+
 static void atualizar_ponte_tela(const ponte_info_t *p)
 {
     static const struct { const char *cod, *txt; } E[] = {
@@ -1153,10 +1167,27 @@ static void atualizar_ponte_tela(const ponte_info_t *p)
     if (!strcmp(p->estado, "LIGADO")) cor = COR_DESTAQUE;
     else if (!strcmp(p->estado, "PIN")) cor = COR_AMARELO;
     else if (!strcmp(p->estado, "ERRO") || !strcmp(p->estado, "SEMALVO")) cor = COR_VERMELHO;
+    // código do emparelhamento: o mesmo aparece no tacógrafo
+    if (p->numero[0] && strcmp(p->estado, "LIGADO")) {
+        snprintf(b, sizeof b, "Código %s  •  OK no tacógrafo", p->numero);
+        lv_label_set_text(s_tg_bt, b);
+        cor = COR_AMARELO;
+    }
     lv_obj_set_style_text_color(s_tg_bt, cor, 0);
-    int n = snprintf(b, sizeof b, "%s%sponte v%s  •  %lu bytes recebidos",
-                     p->detalhe, p->detalhe[0] ? "  •  " : "", p->versao[0] ? p->versao : "?",
-                     (unsigned long)p->bytes);
+    int n = 0;
+    int ativ = ponte_tacho_atividade();
+    if (!strcmp(p->estado, "LIGADO") && ativ >= 0) {
+        char c1[12], c2[12], c3[12], c4[12];
+        tacho_hm(c1, sizeof c1, 0xF923);
+        tacho_hm(c2, sizeof c2, 0xF925);
+        tacho_hm(c3, sizeof c3, 0xF99A);
+        tacho_hm(c4, sizeof c4, 0xF99B);
+        n = snprintf(b, sizeof b, "Tacógrafo: %s  •  contínua %s  •  pausa %s\nDia %s  •  Semana %s\n",
+                     tacho_ativ_txt(ativ), c1, c2, c3, c4);
+    }
+    n += snprintf(b + n, sizeof b - n, "%s%sponte v%s  •  %lu bytes recebidos",
+                  p->detalhe, p->detalhe[0] ? "  •  " : "", p->versao[0] ? p->versao : "?",
+                  (unsigned long)p->bytes);
     if (n < (int)sizeof b) {
         const char *w = !strcmp(p->wifi, "LIGADO") ? "ligado" : !strcmp(p->wifi, "LIGANDO") ? "a ligar" :
                         !strcmp(p->wifi, "FALHOU") ? "não liga" : "sem rede";
@@ -1165,8 +1196,6 @@ static void atualizar_ponte_tela(const ponte_info_t *p)
                       p->ota[0] ? "  •  " : "");
         if (p->ota[0] && n < (int)sizeof b) n += snprintf(b + n, sizeof b - n, "%s", p->ota);
     }
-    if (p->numero[0] && n < (int)sizeof b)
-        n += snprintf(b + n, sizeof b - n, "\nNúmero: %s", p->numero);
     if (p->vistos[0] && strcmp(p->estado, "LIGADO") && n < (int)sizeof b)
         n += snprintf(b + n, sizeof b - n, "\nVistos: %s", p->vistos);
     else if (p->ult_hex[0] && n < (int)sizeof b)
@@ -1365,7 +1394,7 @@ static void criar_taco(void)
     lv_obj_t *l = lista_rola(s_taco, 408);
 
     // estado e jornada
-    lv_obj_t *c = cartao_l(l, 150, "Atividade");
+    lv_obj_t *c = cartao_l(l, 178, "Atividade");   // 0.8.3: mais alto, a linha da jornada já não fica por baixo dos botões
     s_tg_estado = rotulo(c, &gb_font_34, COR_TEXTO, "–");
     lv_obj_align(s_tg_estado, LV_ALIGN_TOP_LEFT, 0, 24);
     s_tg_tempo = rotulo(c, &gb_font_18, COR_FRACO, "");
@@ -1437,7 +1466,7 @@ static void criar_taco(void)
     lv_obj_align(s_tg_2sem_bar, LV_ALIGN_BOTTOM_RIGHT, 0, -6);
 
     // ponte Bluetooth do tacógrafo
-    c = cartao_l(l, 220, "Ponte ESP32: tacógrafo por Bluetooth e Wi-Fi");
+    c = cartao_l(l, 280, "Ponte ESP32: tacógrafo por Bluetooth e Wi-Fi");
     s_tg_bt = rotulo(c, &gb_font_24, COR_FRACO, "Ponte não responde");
     lv_obj_set_width(s_tg_bt, 480);
     lv_label_set_long_mode(s_tg_bt, LV_LABEL_LONG_DOT);
@@ -2081,6 +2110,15 @@ static void atualizar_extra(lv_timer_t *tm)
         fmt_hm(x, sizeof x, t.falta_pausa);
         snprintf(b, sizeof b, "TacoGuard  •  pausa %s", x);
         lv_label_set_text(s_pn_taco_tit, b);
+    }
+    // com o tacógrafo ligado pela ponte, o título mostra o que ele diz
+    {
+        int ta = ponte_tacho_atividade();
+        if (ta >= 0) {
+            tacho_hm(x, sizeof x, 0xF923);
+            snprintf(b, sizeof b, "Tacógrafo: %s  •  contínua %s", tacho_ativ_txt(ta), x);
+            lv_label_set_text(s_pn_taco_tit, b);
+        }
     }
     if (ativa == s_taco) atualizar_taco_tela(&t);
 

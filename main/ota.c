@@ -172,8 +172,9 @@ static void instalar(void)
     if (e != ESP_OK) goto falhou;
 instalado:
     s_prog = 100;
-    // a ponte atualiza-se também com a mesma versão (pelo Wi-Fi dela)
-    ponte_atualizar_ponte(s_tag);
+    // 0.8.3: a ponte já não é mandada atualizar aqui (ao reiniciar, a placa
+    // fazia logo pedidos à internet e a ponte ficava sem memória). A versão
+    // nova pede-lho 90 s depois de arrancar (ponte_auto_atualizar).
     ESP_LOGI(TAG, "atualizacao instalada (%s) - a reiniciar", s_tag);
     vTaskDelay(pdMS_TO_TICKS(1500));
     esp_restart();

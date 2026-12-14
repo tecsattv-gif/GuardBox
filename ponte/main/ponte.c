@@ -1,35 +1,40 @@
-// GuardBox - ponte Bluetooth para o tacógrafo VDO DTCO
-// Corre numa ESP32-WROOM-32D (ESP32 original, com Bluetooth clássico).
+// GuardBox - ponte Bluetooth para o tacógrafo VDO DTCO 4.1
+// Corre numa ESP32-WROOM-32D.
 //
-// O que faz:
-//   1. procura o tacógrafo pelo Bluetooth clássico (nome com "DTCO" ou "VDO")
-//      ou liga-se ao endereço que a placa grande mandar;
-//   2. emparelha (o PIN que o tacógrafo mostrar é escrito na tela do GuardBox);
-//   3. abre um canal série (SPP) com o tacógrafo e passa à placa grande,
-//      pela UART2, tudo o que receber; o que a placa mandar segue para o tacógrafo.
+// 0.3.0: o DTCO 4.1 só tem Bluetooth de baixo consumo (BLE), por isso a
+// ponte deixou o Bluetooth clássico e fala BLE (NimBLE), como a app
+// TacoGuard do telemóvel (que já recebe os dados ao vivo):
+//   1. procura o tacógrafo (nome "DTCO-<número>") ou liga ao que já conhece;
+//   2. emparelha: o tacógrafo e o GuardBox mostram o mesmo código de 6
+//      números; confirma-se com OK no tacógrafo (só da primeira vez);
+//   3. serviço de Diagnóstico da especificação "Smart tachograph version 2 –
+//      Transport protocol for ITS": dá créditos ao tacógrafo e pede os dados
+//      do motorista 1 (ISO 14229 ReadDataByIdentifier 22 + DID ISO 16844-7);
+//   4. manda cada valor à placa grande numa linha $GB,TD.
 //
 // Ligação à placa grande (JC4880P443, barra de pinos 2x13):
 //   ESP32 GPIO17 (TX2) -> GPIO29 da placa (RX)
 //   ESP32 GPIO16 (RX2) <- GPIO28 da placa (TX)
 //   5V e GND
 //
-// Protocolo com a placa (linhas de texto, 115200 baud, terminam em \n):
+// Protocolo com a placa (linhas de texto, 921600 baud, terminam em \n):
 //   ponte -> placa
 //     $GB,VER,<versão>
 //     $GB,EST,<estado>[,<detalhe>]   estados: INICIO PROCURA LIGANDO PIN LIGADO SEMALVO ERRO
 //     $GB,VIS,<mac>,<nome>           aparelho Bluetooth visto na procura
-//     $GB,PIN?,<mac>                 o tacógrafo pede o PIN
-//     $GB,NUM,<número>               confirmar este número (só informativo, aceita sozinho)
-//     $GB,DAD,<hex>                  dados recebidos do tacógrafo
+//     $GB,PIN?,<mac>                 o tacógrafo pede para escrever um código
+//     $GB,NUM,<número>               código a comparar com o do tacógrafo
+//     $GB,DAD,<hex>                  bytes recebidos do tacógrafo (registo)
+//     $GB,TD,<did>,<hex>             valor de um dado do tacógrafo (DID em hex)
+//     $GB,TDX,<did>,<código>         o tacógrafo recusou esse dado
 //   placa -> ponte
-//     $GB,PIN,<dígitos>              PIN mostrado no tacógrafo
+//     $GB,PIN,<dígitos>              código escrito na tela
 //     $GB,MAC,<aa:bb:cc:dd:ee:ff>    ligar a este aparelho
 //     $GB,ESQ                        esquecer o tacógrafo emparelhado
-//     $GB,ENV,<hex>                  mandar estes bytes ao tacógrafo
+//     $GB,ENV,<hex>                  mandar estes bytes ao tacógrafo (canal de dados)
 //     $GB,PROC                       procurar de novo agora
 //
-// Desde a 0.2.0 a ponte também dá internet à placa grande pelo Wi-Fi
-// (ver rede.c) e os fios andam a 921600 baud.
+// A ponte também dá internet à placa grande pelo Wi-Fi (ver rede.c).
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,15 +46,18 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "driver/uart.h"
-#include "esp_bt.h"
-#include "esp_bt_main.h"
-#include "esp_bt_device.h"
-#include "esp_gap_bt_api.h"
-#include "esp_spp_api.h"
+#include "nimble/nimble_port.h"
+#include "nimble/nimble_port_freertos.h"
+#include "host/ble_hs.h"
+#include "host/util/util.h"
+#include "services/gap/ble_svc_gap.h"
 #include "comum.h"
+
+void ble_store_config_init(void);
 
 #define TAG           "ponte"
 
@@ -61,19 +69,39 @@
 typedef enum { E_INICIO, E_PROCURA, E_LIGANDO, E_PIN, E_LIGADO, E_SEMALVO, E_ERRO } estado_t;
 static const char *EST_TXT[] = {"INICIO", "PROCURA", "LIGANDO", "PIN", "LIGADO", "SEMALVO", "ERRO"};
 
+// canais da especificação (serviço de Diagnóstico)
+#define UUID_FIFO     "e413960c-75ba-4ca9-8a67-99bc052a1b13"
+#define UUID_CREDITOS "e168d1a6-304f-42b4-ab96-4cd1d4efebd9"
+
 static volatile estado_t s_estado = E_INICIO;
 static char s_detalhe[48] = "";
-static volatile bool s_ocupado = false;        // procura ou ligação em curso
+static volatile bool s_sincronizado = false;   // NimBLE pronto
+static uint8_t s_own_addr_type;
 static volatile int64_t s_proxima_tentativa = 0;
-static volatile uint32_t s_spp_handle = 0;
-static esp_bd_addr_t s_alvo;
-static volatile bool s_tem_alvo = false;
-static esp_bd_addr_t s_pin_bda;
-static volatile bool s_pin_pendente = false;   // legacy PIN (PIN_REQ)
-static volatile bool s_chave_pendente = false; // SSP passkey (KEY_REQ)
+static volatile bool s_ocupado = false;         // procura ou ligação em curso
+static volatile uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
+static volatile bool s_pronto = false;          // canais subscritos: pode pedir dados
+static volatile bool s_cifrado = false;
 static volatile int s_falhas = 0;
+static volatile int64_t s_ligado_desde = 0;
+
+static ble_addr_t s_alvo;
+static volatile bool s_tem_alvo = false;
+static volatile bool s_achado = false;
+static ble_addr_t s_achado_addr;
+
+static volatile bool s_pin_pendente = false;
+static volatile uint16_t s_pin_conn = BLE_HS_CONN_HANDLE_NONE;
+
+// pegas (handles) dos canais
+static uint16_t s_h_fifo, s_h_fifo_cccd, s_h_cred, s_h_cred_cccd;
+static uint8_t s_p_fifo, s_p_cred;              // propriedades
 
 static SemaphoreHandle_t s_tx_mutex;
+static SemaphoreHandle_t s_op;                  // fim de uma operação GATT
+static volatile int s_op_rc;
+static SemaphoreHandle_t s_resp;                // resposta a um pedido de dados
+static volatile int s_creditos = -1;
 
 // ------------------------------------------------------------------ util
 
@@ -100,17 +128,27 @@ void placa_linha(const char *fmt, ...)
     xSemaphoreGive(s_tx_mutex);
 }
 
-static void mac_txt(const uint8_t *m, char *out)
+// endereço BLE: guardado ao contrário (byte 0 = o último do texto)
+static void mac_txt(const ble_addr_t *a, char *out)
 {
-    sprintf(out, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+    const uint8_t *m = a->val;
+    sprintf(out, "%02x:%02x:%02x:%02x:%02x:%02x", m[5], m[4], m[3], m[2], m[1], m[0]);
 }
 
-static bool txt_mac(const char *s, uint8_t *m)
+static bool txt_mac(const char *s, ble_addr_t *a)
 {
     unsigned v[6];
     if (sscanf(s, "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) != 6) return false;
-    for (int i = 0; i < 6; i++) m[i] = (uint8_t)v[i];
+    for (int i = 0; i < 6; i++) a->val[5 - i] = (uint8_t)v[i];
+    a->type = BLE_ADDR_PUBLIC;
     return true;
+}
+
+static void hex_txt(const uint8_t *d, int n, char *out)
+{
+    static const char H[] = "0123456789abcdef";
+    for (int i = 0; i < n; i++) { out[2 * i] = H[d[i] >> 4]; out[2 * i + 1] = H[d[i] & 15]; }
+    out[2 * n] = 0;
 }
 
 static bool contem_sem_caixa(const char *txt, const char *pal)
@@ -146,13 +184,13 @@ static void tentar_daqui(int segundos)
 
 // ------------------------------------------------------------------ alvo guardado (NVS)
 
-static void alvo_guardar(const uint8_t *m)
+static void alvo_guardar(const ble_addr_t *a)
 {
-    memcpy(s_alvo, m, 6);
+    s_alvo = *a;
     s_tem_alvo = true;
     nvs_handle_t h;
     if (nvs_open("ponte", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_set_blob(h, "alvo", m, 6);
+        nvs_set_blob(h, "alvo_le", a, sizeof *a);
         nvs_commit(h);
         nvs_close(h);
     }
@@ -163,7 +201,8 @@ static void alvo_esquecer(void)
     s_tem_alvo = false;
     nvs_handle_t h;
     if (nvs_open("ponte", NVS_READWRITE, &h) == ESP_OK) {
-        nvs_erase_key(h, "alvo");
+        nvs_erase_key(h, "alvo_le");
+        nvs_erase_key(h, "alvo");     // o da 0.2.0 (Bluetooth clássico)
         nvs_commit(h);
         nvs_close(h);
     }
@@ -172,218 +211,552 @@ static void alvo_esquecer(void)
 static void alvo_carregar(void)
 {
     nvs_handle_t h;
-    size_t n = 6;
+    size_t n = sizeof s_alvo;
     if (nvs_open("ponte", NVS_READONLY, &h) == ESP_OK) {
-        if (nvs_get_blob(h, "alvo", s_alvo, &n) == ESP_OK && n == 6) s_tem_alvo = true;
+        if (nvs_get_blob(h, "alvo_le", &s_alvo, &n) == ESP_OK && n == sizeof s_alvo) s_tem_alvo = true;
         nvs_close(h);
-    }
-    if (!s_tem_alvo) {
-        // já emparelhado antes? usa o primeiro aparelho emparelhado
-        int num = esp_bt_gap_get_bond_device_num();
-        if (num > 0) {
-            esp_bd_addr_t lista[4];
-            int k = num > 4 ? 4 : num;
-            if (esp_bt_gap_get_bond_device_list(&k, lista) == ESP_OK && k > 0) {
-                memcpy(s_alvo, lista[0], 6);
-                s_tem_alvo = true;
-            }
-        }
     }
 }
 
-// ------------------------------------------------------------------ GAP (procura e emparelhamento)
+// ------------------------------------------------------------------ dados do tacógrafo (ITS v2)
 
-#define MAX_VISTOS 12
-static esp_bd_addr_t s_vistos[MAX_VISTOS];
+// Dados do motorista 1 (DID da ISO 16844-7), pela ordem da app TacoGuard.
+// Registo real do DTCO-20876740 (app TacoGuard, 14 dez 2026): canais com
+// "escrever sem resposta" + indicação; pedido 01 01 22 F9 03 -> 01 01 62 F9 03 00.
+static const uint16_t DIDS[] = {
+    0xF903, 0xF902, 0xF923, 0xF925, 0xF927, 0xF99A, 0xF99B, 0xF9B3, 0xF9B1, 0xF9AD, 0xF9AF,
+    0xF9C2, 0xF9C0, 0xF9B9, 0xF99C, 0xF9A1, 0xF997, 0xF998, 0xF9AB, 0xF9A0, 0xF90B, 0xF906,
+};
+#define N_DIDS (sizeof DIDS / sizeof DIDS[0])
+// principais: nunca ficam de fora mesmo que o tacógrafo os recuse uma vez
+static bool principal(uint16_t d)
+{
+    return d == 0xF903 || d == 0xF902 || d == 0xF923 || d == 0xF925 || d == 0xF927 ||
+           d == 0xF99A || d == 0xF99B || d == 0xF99C;
+}
+static bool s_recusado[N_DIDS];
+static volatile uint16_t s_ult_did = 0;
+
+static bool s_hdr = true;            // pacotes com os 2 bytes de cabeçalho da especificação
+static uint8_t s_msg[512];
+static int s_msg_n = 0, s_msg_total = 0, s_msg_got = 0;
+
+static int escrever(uint16_t h, uint8_t props, const uint8_t *d, int n);
+
+static void uds(const uint8_t *m, int n)
+{
+    if (n <= 0) return;
+    if (m[0] == 0x62 && n >= 3) {
+        uint16_t did = (uint16_t)(m[1] << 8 | m[2]);
+        char hx[2 * 64 + 1];
+        int k = n - 3 > 64 ? 64 : n - 3;
+        hex_txt(m + 3, k, hx);
+        placa_linha("$GB,TD,%04x,%s", did, hx);
+        xSemaphoreGive(s_resp);
+    } else if (m[0] == 0x7F && n >= 3) {
+        if (m[2] == 0x78) return;                 // "espere": a resposta vem depois
+        uint16_t did = s_ult_did;
+        placa_linha("$GB,TDX,%04x,%02x", did, m[2]);
+        if (m[2] == 0x31 && !principal(did)) {
+            for (size_t i = 0; i < N_DIDS; i++) if (DIDS[i] == did) s_recusado[i] = true;
+        }
+        xSemaphoreGive(s_resp);
+    } else {
+        xSemaphoreGive(s_resp);
+    }
+}
+
+// um pacote do canal de dados (FIFO)
+static void rx_fifo(const uint8_t *d, int n)
+{
+    // devolve um crédito por cada pacote recebido
+    static const uint8_t um = 0x01;
+    if (s_h_cred) escrever(s_h_cred, s_p_cred, &um, 1);
+
+    if (!s_hdr || n < 2) { uds(d, n); return; }
+    uint8_t a = d[0], b = d[1];
+    if (b == 0x01 && a >= 1) {                    // 1.º pacote: a = total de pacotes
+        s_msg_n = 0;
+        s_msg_total = a;
+        s_msg_got = 1;
+    } else if (a == 0x00) {                       // seguintes: 00 + número
+        s_msg_got++;
+    } else {                                      // sem cabeçalho
+        int k = n > (int)sizeof s_msg ? (int)sizeof s_msg : n;
+        memcpy(s_msg, d, k);
+        uds(s_msg, k);
+        s_msg_n = 0;
+        return;
+    }
+    int k = n - 2;
+    if (s_msg_n + k > (int)sizeof s_msg) k = (int)sizeof s_msg - s_msg_n;
+    if (k > 0) { memcpy(s_msg + s_msg_n, d + 2, k); s_msg_n += k; }
+    if (s_msg_got < s_msg_total) return;
+    uds(s_msg, s_msg_n);
+    s_msg_n = 0;
+}
+
+static void rx(uint16_t h, const uint8_t *d, int n)
+{
+    // registo em bruto para a placa (fica no cartão SD)
+    for (int o = 0; o < n; o += 64) {
+        char hx[129];
+        int k = n - o > 64 ? 64 : n - o;
+        hex_txt(d + o, k, hx);
+        placa_linha("$GB,DAD,%s", hx);
+    }
+    if (h == s_h_cred) {
+        int v = n ? d[0] : -1;
+        if (v == 0xFF) {
+            mudar_estado(E_ERRO, "o tacógrafo recusou (créditos FF)");
+            return;
+        }
+        s_creditos = v;
+    } else if (h == s_h_fifo) {
+        rx_fifo(d, n);
+    }
+}
+
+// ------------------------------------------------------------------ GATT (operações à espera do fim)
+
+static int op_esperar(int ms)
+{
+    if (xSemaphoreTake(s_op, pdMS_TO_TICKS(ms)) != pdTRUE) return BLE_HS_ETIMEOUT;
+    return s_op_rc;
+}
+
+static void op_fim(int rc)
+{
+    s_op_rc = rc;
+    xSemaphoreGive(s_op);
+}
+
+static int cb_escrita(uint16_t conn, const struct ble_gatt_error *err, struct ble_gatt_attr *attr, void *arg)
+{
+    (void)conn; (void)attr;
+    if (arg) op_fim(err->status);
+    return 0;
+}
+
+// escreve num canal; com resposta, espera por ela (até 2 s)
+static int escrever(uint16_t h, uint8_t props, const uint8_t *d, int n)
+{
+    uint16_t c = s_conn;
+    if (c == BLE_HS_CONN_HANDLE_NONE || !h) return BLE_HS_ENOTCONN;
+    if (!(props & BLE_GATT_CHR_PROP_WRITE) && (props & BLE_GATT_CHR_PROP_WRITE_NO_RSP))
+        return ble_gattc_write_no_rsp_flat(c, h, d, n);
+    return ble_gattc_write_flat(c, h, d, n, cb_escrita, NULL);
+}
+
+// lista de serviços e canais (só os do tacógrafo, não os padrão)
+#define MAX_SVC 6
+#define MAX_CHR 16
+static struct { uint16_t ini, fim; } s_svc[MAX_SVC];
+static int s_n_svc;
+static struct { uint16_t def, val; uint8_t props; char uuid[40]; } s_chr[MAX_CHR];
+static int s_n_chr;
+static uint16_t s_dsc_achado;
+
+static bool uuid_padrao(const ble_uuid_t *u)
+{
+    return u->type == BLE_UUID_TYPE_16;   // 1800, 1801, 180A, 180F...
+}
+
+static int cb_svc(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_svc *svc, void *arg)
+{
+    (void)conn; (void)arg;
+    if (err->status == 0) {
+        char u[BLE_UUID_STR_LEN];
+        ESP_LOGI(TAG, "serviço %s (%d-%d)", ble_uuid_to_str(&svc->uuid.u, u), svc->start_handle, svc->end_handle);
+        if (!uuid_padrao(&svc->uuid.u) && s_n_svc < MAX_SVC) {
+            s_svc[s_n_svc].ini = svc->start_handle;
+            s_svc[s_n_svc].fim = svc->end_handle;
+            s_n_svc++;
+        }
+        return 0;
+    }
+    op_fim(err->status == BLE_HS_EDONE ? 0 : err->status);
+    return 0;
+}
+
+static int cb_chr(uint16_t conn, const struct ble_gatt_error *err, const struct ble_gatt_chr *chr, void *arg)
+{
+    (void)conn; (void)arg;
+    if (err->status == 0) {
+        if (s_n_chr < MAX_CHR) {
+            s_chr[s_n_chr].def = chr->def_handle;
+            s_chr[s_n_chr].val = chr->val_handle;
+            s_chr[s_n_chr].props = chr->properties;
+            ble_uuid_to_str(&chr->uuid.u, s_chr[s_n_chr].uuid);
+            for (char *p = s_chr[s_n_chr].uuid; *p; p++) *p = (char)tolower((unsigned char)*p);
+            ESP_LOGI(TAG, "  canal %s val %d props %02x", s_chr[s_n_chr].uuid, chr->val_handle, chr->properties);
+            s_n_chr++;
+        }
+        return 0;
+    }
+    op_fim(err->status == BLE_HS_EDONE ? 0 : err->status);
+    return 0;
+}
+
+static int cb_dsc(uint16_t conn, const struct ble_gatt_error *err, uint16_t chr_val, const struct ble_gatt_dsc *dsc, void *arg)
+{
+    (void)conn; (void)chr_val; (void)arg;
+    if (err->status == 0) {
+        if (ble_uuid_u16(&dsc->uuid.u) == BLE_GATT_DSC_CLT_CFG_UUID16 && !s_dsc_achado) s_dsc_achado = dsc->handle;
+        return 0;
+    }
+    op_fim(err->status == BLE_HS_EDONE ? 0 : err->status);
+    return 0;
+}
+
+// fim da zona de um canal: até ao canal seguinte ou ao fim do serviço
+static uint16_t fim_do_canal(int i)
+{
+    uint16_t fim = 0xFFFF;
+    for (int k = 0; k < s_n_svc; k++)
+        if (s_chr[i].def >= s_svc[k].ini && s_chr[i].def <= s_svc[k].fim) fim = s_svc[k].fim;
+    for (int k = 0; k < s_n_chr; k++)
+        if (s_chr[k].def > s_chr[i].def && s_chr[k].def - 1 < fim) fim = s_chr[k].def - 1;
+    return fim;
+}
+
+static uint16_t achar_cccd(int i)
+{
+    s_dsc_achado = 0;
+    uint16_t fim = fim_do_canal(i);
+    if (fim <= s_chr[i].val) return 0;
+    if (ble_gattc_disc_all_dscs(s_conn, s_chr[i].val, fim, cb_dsc, NULL) != 0) return 0;
+    if (op_esperar(5000) != 0) return 0;
+    return s_dsc_achado;
+}
+
+static bool subscrever(uint16_t cccd, uint8_t props)
+{
+    if (!cccd) return false;
+    uint8_t v[2] = {(props & BLE_GATT_CHR_PROP_NOTIFY) ? 0x01 : 0x02, 0x00};
+    if (ble_gattc_write_flat(s_conn, cccd, v, 2, cb_escrita, (void *)1) != 0) return false;
+    return op_esperar(5000) == 0;
+}
+
+// procura os canais e liga os avisos; devolve false se não deu
+static bool preparar_canais(void)
+{
+    s_n_svc = s_n_chr = 0;
+    s_h_fifo = s_h_fifo_cccd = s_h_cred = s_h_cred_cccd = 0;
+    if (ble_gattc_disc_all_svcs(s_conn, cb_svc, NULL) != 0 || op_esperar(8000) != 0) return false;
+    for (int k = 0; k < s_n_svc; k++) {
+        if (s_conn == BLE_HS_CONN_HANDLE_NONE) return false;
+        if (ble_gattc_disc_all_chrs(s_conn, s_svc[k].ini, s_svc[k].fim, cb_chr, NULL) != 0) return false;
+        if (op_esperar(8000) != 0) return false;
+    }
+    int i_fifo = -1, i_cred = -1;
+    for (int i = 0; i < s_n_chr; i++) {
+        if (!strcmp(s_chr[i].uuid, UUID_FIFO)) i_fifo = i;
+        if (!strcmp(s_chr[i].uuid, UUID_CREDITOS)) i_cred = i;
+    }
+    if (i_fifo < 0 || i_cred < 0) {
+        mudar_estado(E_ERRO, "sem canal de diagnóstico");
+        return false;
+    }
+    s_h_fifo = s_chr[i_fifo].val;  s_p_fifo = s_chr[i_fifo].props;
+    s_h_cred = s_chr[i_cred].val;  s_p_cred = s_chr[i_cred].props;
+    s_h_cred_cccd = achar_cccd(i_cred);
+    s_h_fifo_cccd = achar_cccd(i_fifo);
+    // se a procura dos descritores não deu, o habitual é logo a seguir ao valor
+    if (!s_h_cred_cccd) s_h_cred_cccd = s_h_cred + 1;
+    if (!s_h_fifo_cccd) s_h_fifo_cccd = s_h_fifo + 1;
+    if (!subscrever(s_h_cred_cccd, s_p_cred)) ESP_LOGW(TAG, "avisos dos créditos não ligaram");
+    if (!subscrever(s_h_fifo_cccd, s_p_fifo)) {
+        mudar_estado(E_ERRO, "avisos do tacógrafo não ligaram");
+        return false;
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------ GAP (procura, ligação, emparelhamento)
+
+#define MAX_VISTOS 16
+static ble_addr_t s_vistos[MAX_VISTOS];
 static int s_n_vistos = 0;
 
-static bool ja_visto(const uint8_t *m)
+static bool ja_visto(const ble_addr_t *a)
 {
-    for (int i = 0; i < s_n_vistos; i++) if (!memcmp(s_vistos[i], m, 6)) return true;
-    if (s_n_vistos < MAX_VISTOS) memcpy(s_vistos[s_n_vistos++], m, 6);
+    for (int i = 0; i < s_n_vistos; i++) if (!ble_addr_cmp(&s_vistos[i], a)) return true;
+    if (s_n_vistos < MAX_VISTOS) s_vistos[s_n_vistos++] = *a;
     return false;
 }
 
-static void nome_do_resultado(esp_bt_gap_cb_param_t *p, char *nome, size_t max)
+static int gap_ev(struct ble_gap_event *ev, void *arg);
+
+static void ligar_a(const ble_addr_t *a)
 {
-    nome[0] = 0;
-    for (int i = 0; i < p->disc_res.num_prop; i++) {
-        esp_bt_gap_dev_prop_t *pr = &p->disc_res.prop[i];
-        if (pr->type == ESP_BT_GAP_DEV_PROP_BDNAME && pr->len > 0) {
-            size_t n = pr->len < (int)max - 1 ? pr->len : max - 1;
-            memcpy(nome, pr->val, n);
-            nome[n] = 0;
-            return;
-        }
-        if (pr->type == ESP_BT_GAP_DEV_PROP_EIR && pr->val) {
-            uint8_t len = 0;
-            uint8_t *d = esp_bt_gap_resolve_eir_data(pr->val, ESP_BT_EIR_TYPE_CMPL_LOCAL_NAME, &len);
-            if (!d) d = esp_bt_gap_resolve_eir_data(pr->val, ESP_BT_EIR_TYPE_SHORT_LOCAL_NAME, &len);
-            if (d && len) {
-                size_t n = len < max - 1 ? len : max - 1;
-                memcpy(nome, d, n);
-                nome[n] = 0;
-                return;
-            }
-        }
+    char m[18];
+    mac_txt(a, m);
+    mudar_estado(E_LIGANDO, m);
+    s_cifrado = false;
+    int rc = ble_gap_connect(s_own_addr_type, a, 15000, NULL, gap_ev, NULL);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "ble_gap_connect %d", rc);
+        s_ocupado = false;
+        tentar_daqui(5);
     }
 }
 
-static void gap_cb(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
+static int gap_ev(struct ble_gap_event *ev, void *arg)
 {
+    (void)arg;
+    struct ble_gap_conn_desc desc;
     char m[18];
-    switch (ev) {
-    case ESP_BT_GAP_DISC_RES_EVT: {
-        char nome[64];
-        nome_do_resultado(p, nome, sizeof nome);
-        if (ja_visto(p->disc_res.bda)) break;
-        mac_txt(p->disc_res.bda, m);
-        placa_linha("$GB,VIS,%s,%s", m, nome[0] ? nome : "?");
-        if (!s_tem_alvo && nome[0] && parece_tacografo(nome)) {
-            ESP_LOGI(TAG, "tacógrafo encontrado: %s %s", m, nome);
-            alvo_guardar(p->disc_res.bda);
-            esp_bt_gap_cancel_discovery();
+    switch (ev->type) {
+    case BLE_GAP_EVENT_DISC: {
+        struct ble_hs_adv_fields f;
+        if (ble_hs_adv_parse_fields(&f, ev->disc.data, ev->disc.length_data) != 0) return 0;
+        char nome[40] = "";
+        if (f.name && f.name_len) {
+            int n = f.name_len < sizeof nome - 1 ? f.name_len : (int)sizeof nome - 1;
+            memcpy(nome, f.name, n);
+            nome[n] = 0;
         }
-        break;
+        bool e_alvo = s_tem_alvo && !ble_addr_cmp(&ev->disc.addr, &s_alvo);
+        if (nome[0] && !ja_visto(&ev->disc.addr)) {
+            mac_txt(&ev->disc.addr, m);
+            placa_linha("$GB,VIS,%s,%s", m, nome);
+        }
+        if (!s_achado && (e_alvo || (nome[0] && parece_tacografo(nome)))) {
+            ESP_LOGI(TAG, "tacógrafo encontrado: %s", nome);
+            s_achado = true;
+            s_achado_addr = ev->disc.addr;
+            ble_gap_disc_cancel();
+            ligar_a(&s_achado_addr);
+        }
+        return 0;
     }
-    case ESP_BT_GAP_DISC_STATE_CHANGED_EVT:
-        if (p->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STOPPED) {
+    case BLE_GAP_EVENT_DISC_COMPLETE:
+        if (!s_achado) {
             s_ocupado = false;
-            if (s_tem_alvo) {
-                tentar_daqui(0);                 // liga já
-            } else {
-                mudar_estado(E_SEMALVO, "nenhum DTCO visível");
-                tentar_daqui(20);
-            }
+            mudar_estado(E_SEMALVO, "nenhum DTCO visível");
+            tentar_daqui(10);
         }
-        break;
-    case ESP_BT_GAP_AUTH_CMPL_EVT:
-        s_pin_pendente = s_chave_pendente = false;
-        if (p->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS) {
-            ESP_LOGI(TAG, "emparelhado com %s", (char *)p->auth_cmpl.device_name);
+        return 0;
+
+    case BLE_GAP_EVENT_CONNECT:
+        if (ev->connect.status != 0) {
+            s_ocupado = false;
+            s_falhas++;
+            mudar_estado(E_ERRO, "o tacógrafo não aceitou a ligação");
+            tentar_daqui(s_falhas < 5 ? 5 : 30);
+            return 0;
+        }
+        s_conn = ev->connect.conn_handle;
+        s_ligado_desde = esp_timer_get_time();
+        mudar_estado(E_LIGANDO, "a proteger a ligação");
+        // cifra a ligação (emparelha da primeira vez; depois usa a chave guardada)
+        if (ble_gap_security_initiate(s_conn) == BLE_HS_EALREADY) s_cifrado = true;
+        return 0;
+
+    case BLE_GAP_EVENT_ENC_CHANGE:
+        if (ev->enc_change.status == 0) {
+            s_cifrado = true;
+            if (ble_gap_conn_find(ev->enc_change.conn_handle, &desc) == 0) alvo_guardar(&desc.peer_id_addr);
+            ESP_LOGI(TAG, "ligação cifrada");
         } else {
-            char d[24];
-            snprintf(d, sizeof d, "emparelhar falhou %d", p->auth_cmpl.stat);
-            mudar_estado(E_ERRO, d);
+            ESP_LOGW(TAG, "cifrar falhou %d", ev->enc_change.status);
+            // a chave guardada já não serve (o tacógrafo esqueceu-nos): apaga e volta a emparelhar
+            if (ble_gap_conn_find(ev->enc_change.conn_handle, &desc) == 0)
+                ble_store_util_delete_peer(&desc.peer_id_addr);
+            mudar_estado(E_ERRO, "emparelhar falhou: pôr o tacógrafo em Emparelhamento");
+            ble_gap_terminate(ev->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         }
-        break;
-    case ESP_BT_GAP_PIN_REQ_EVT:
-        memcpy(s_pin_bda, p->pin_req.bda, 6);
-        s_pin_pendente = true;
-        mac_txt(p->pin_req.bda, m);
-        mudar_estado(E_PIN, "escrever o PIN do tacógrafo");
-        placa_linha("$GB,PIN?,%s", m);
-        break;
-    case ESP_BT_GAP_KEY_REQ_EVT:
-        memcpy(s_pin_bda, p->key_req.bda, 6);
-        s_chave_pendente = true;
-        mac_txt(p->key_req.bda, m);
-        mudar_estado(E_PIN, "escrever o PIN do tacógrafo");
-        placa_linha("$GB,PIN?,%s", m);
-        break;
-    case ESP_BT_GAP_CFM_REQ_EVT:
-        placa_linha("$GB,NUM,%06lu", (unsigned long)p->cfm_req.num_val);
-        esp_bt_gap_ssp_confirm_reply(p->cfm_req.bda, true);
-        break;
-    case ESP_BT_GAP_KEY_NOTIF_EVT:
-        placa_linha("$GB,NUM,%06lu", (unsigned long)p->key_notif.passkey);
-        break;
+        return 0;
+
+    case BLE_GAP_EVENT_PASSKEY_ACTION: {
+        struct ble_sm_io io = {0};
+        io.action = ev->passkey.params.action;
+        if (io.action == BLE_SM_IOACT_NUMCMP) {
+            // o mesmo código aparece no tacógrafo: confirma-se lá com OK
+            placa_linha("$GB,NUM,%06lu", (unsigned long)ev->passkey.params.numcmp);
+            mudar_estado(E_LIGANDO, "confirme o código no tacógrafo (OK)");
+            io.numcmp_accept = 1;
+            ble_sm_inject_io(ev->passkey.conn_handle, &io);
+        } else if (io.action == BLE_SM_IOACT_DISP) {
+            io.passkey = esp_random() % 1000000;
+            placa_linha("$GB,NUM,%06lu", (unsigned long)io.passkey);
+            mudar_estado(E_LIGANDO, "escreva este código no tacógrafo");
+            ble_sm_inject_io(ev->passkey.conn_handle, &io);
+        } else if (io.action == BLE_SM_IOACT_INPUT) {
+            s_pin_conn = ev->passkey.conn_handle;
+            s_pin_pendente = true;
+            if (ble_gap_conn_find(ev->passkey.conn_handle, &desc) == 0) mac_txt(&desc.peer_id_addr, m);
+            else strcpy(m, "?");
+            mudar_estado(E_PIN, "escrever o código do tacógrafo");
+            placa_linha("$GB,PIN?,%s", m);
+        }
+        return 0;
+    }
+
+    case BLE_GAP_EVENT_REPEAT_PAIRING:
+        // já havia uma chave antiga deste tacógrafo: apaga e emparelha de novo
+        if (ble_gap_conn_find(ev->repeat_pairing.conn_handle, &desc) == 0)
+            ble_store_util_delete_peer(&desc.peer_id_addr);
+        return BLE_GAP_REPEAT_PAIRING_RETRY;
+
+    case BLE_GAP_EVENT_NOTIFY_RX: {
+        static uint8_t b[512];
+        uint16_t n = OS_MBUF_PKTLEN(ev->notify_rx.om);
+        if (n > sizeof b) n = sizeof b;
+        if (os_mbuf_copydata(ev->notify_rx.om, 0, n, b) == 0) rx(ev->notify_rx.attr_handle, b, n);
+        return 0;
+    }
+
+    case BLE_GAP_EVENT_MTU:
+        ESP_LOGI(TAG, "MTU %d", ev->mtu.value);
+        return 0;
+
+    case BLE_GAP_EVENT_DISCONNECT: {
+        int r = ev->disconnect.reason;
+        s_conn = BLE_HS_CONN_HANDLE_NONE;
+        s_pronto = false;
+        s_cifrado = false;
+        s_pin_pendente = false;
+        s_ocupado = false;
+        s_creditos = -1;
+        s_op_rc = BLE_HS_ENOTCONN;
+        xSemaphoreGive(s_op);      // solta quem estiver à espera
+        xSemaphoreGive(s_resp);
+        char d[40];
+        snprintf(d, sizeof d, "ligação fechada (%d)", r);
+        mudar_estado(E_ERRO, d);
+        s_falhas++;
+        tentar_daqui(s_falhas < 5 ? 5 : 30);
+        return 0;
+    }
     default:
-        break;
+        return 0;
+    }
+}
+
+static void comecar_procura(void)
+{
+    s_n_vistos = 0;
+    s_achado = false;
+    mudar_estado(E_PROCURA, "");
+    struct ble_gap_disc_params p = {0};
+    p.passive = 0;               // ativa: o nome costuma vir na resposta à procura
+    p.filter_duplicates = 0;     // o nome pode chegar no 2.º pacote
+    int rc = ble_gap_disc(s_own_addr_type, 12000, &p, gap_ev, NULL);
+    if (rc != 0) {
+        ESP_LOGW(TAG, "ble_gap_disc %d", rc);
+        s_ocupado = false;
+        tentar_daqui(5);
     }
 }
 
 static void responder_pin(const char *digitos)
 {
-    size_t n = strlen(digitos);
-    if (n == 0 || n > 16) return;
-    if (s_chave_pendente) {
-        uint32_t chave = (uint32_t)strtoul(digitos, NULL, 10);
-        esp_bt_gap_ssp_passkey_reply(s_pin_bda, true, chave);
-        s_chave_pendente = false;
-    } else if (s_pin_pendente) {
-        esp_bt_pin_code_t pin;
-        memcpy(pin, digitos, n);
-        esp_bt_gap_pin_reply(s_pin_bda, true, (uint8_t)n, pin);
-        s_pin_pendente = false;
-    } else {
-        // guardado para quando pedir (emparelhamento antigo com PIN fixo)
-        esp_bt_pin_code_t pin;
-        memcpy(pin, digitos, n);
-        esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_FIXED, (uint8_t)n, pin);
-        return;
-    }
-    mudar_estado(E_LIGANDO, "PIN enviado");
+    if (!s_pin_pendente || !digitos[0]) return;
+    struct ble_sm_io io = {0};
+    io.action = BLE_SM_IOACT_INPUT;
+    io.passkey = (uint32_t)strtoul(digitos, NULL, 10);
+    ble_sm_inject_io(s_pin_conn, &io);
+    s_pin_pendente = false;
+    mudar_estado(E_LIGANDO, "código enviado");
 }
 
-// ------------------------------------------------------------------ SPP (canal série)
-
-static void spp_cb(esp_spp_cb_event_t ev, esp_spp_cb_param_t *p)
+static void on_sync(void)
 {
-    char m[18];
-    switch (ev) {
-    case ESP_SPP_INIT_EVT:
-        esp_bt_gap_set_device_name("GuardBox-ponte");
-        esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_NON_DISCOVERABLE);
-        ESP_LOGI(TAG, "SPP pronto");
-        break;
-    case ESP_SPP_DISCOVERY_COMP_EVT:
-        if (p->disc_comp.status == ESP_SPP_SUCCESS && p->disc_comp.scn_num > 0) {
-            int escolha = 0;
-            for (int i = 0; i < p->disc_comp.scn_num; i++) {
-                const char *sn = p->disc_comp.service_name[i];
-                ESP_LOGI(TAG, "serviço %d: canal %d %s", i, p->disc_comp.scn[i], sn ? sn : "");
-                if (sn && (contem_sem_caixa(sn, "ITS") || contem_sem_caixa(sn, "DTCO"))) escolha = i;
+    ble_hs_util_ensure_addr(0);
+    ble_hs_id_infer_auto(0, &s_own_addr_type);
+    s_sincronizado = true;
+    ESP_LOGI(TAG, "Bluetooth LE pronto");
+}
+
+static void on_reset(int r)
+{
+    s_sincronizado = false;
+    ESP_LOGW(TAG, "Bluetooth LE reiniciou (%d)", r);
+}
+
+static void tarefa_host(void *a)
+{
+    (void)a;
+    nimble_port_run();
+    nimble_port_freertos_deinit();
+}
+
+// ------------------------------------------------------------------ pedidos de dados
+
+static bool pedir_did(uint16_t did)
+{
+    uint8_t req[5] = {0x01, 0x01, 0x22, (uint8_t)(did >> 8), (uint8_t)did};
+    const uint8_t *p = s_hdr ? req : req + 2;
+    int n = s_hdr ? 5 : 3;
+    xSemaphoreTake(s_resp, 0);   // limpa uma resposta antiga
+    s_ult_did = did;
+    if (escrever(s_h_fifo, s_p_fifo, p, n) != 0) return false;
+    return xSemaphoreTake(s_resp, pdMS_TO_TICKS(3000)) == pdTRUE && s_conn != BLE_HS_CONN_HANDLE_NONE;
+}
+
+static void tarefa_tacho(void *a)
+{
+    (void)a;
+    while (true) {
+        // espera ligação cifrada
+        if (s_conn == BLE_HS_CONN_HANDLE_NONE || !s_cifrado || s_pronto) {
+            if (s_pronto && s_conn != BLE_HS_CONN_HANDLE_NONE) {
+                // uma volta de pedidos: o estado (F903) a cada 4, a velocidade (F902) a cada 2
+                int respondidos = 0;
+                for (size_t k = 0; k < N_DIDS && s_pronto; k++) {
+                    uint16_t lista[3];
+                    int nl = 0;
+                    if (k > 0 && k % 4 == 0) lista[nl++] = 0xF903;
+                    if (k > 0 && k % 2 == 0 && DIDS[k] != 0xF902) lista[nl++] = 0xF902;
+                    lista[nl++] = DIDS[k];
+                    for (int j = 0; j < nl && s_pronto; j++) {
+                        size_t idx = 0;
+                        for (; idx < N_DIDS; idx++) if (DIDS[idx] == lista[j]) break;
+                        if (idx < N_DIDS && s_recusado[idx]) continue;
+                        vTaskDelay(pdMS_TO_TICKS(1000));   // o DTCO responde em ~1 s
+                        if (pedir_did(lista[j])) { respondidos++; continue; }
+                        if (respondidos == 0 && k == 0) {
+                            // sem resposta ao 1.º pedido: tenta com/sem cabeçalho de pacote
+                            s_hdr = !s_hdr;
+                            ESP_LOGW(TAG, "sem resposta: a tentar %s cabeçalho", s_hdr ? "com" : "sem");
+                            if (pedir_did(lista[j])) { respondidos++; continue; }
+                            mudar_estado(E_LIGADO, "o tacógrafo não responde aos pedidos");
+                            vTaskDelay(pdMS_TO_TICKS(10000));
+                            break;
+                        }
+                    }
+                }
+                if (respondidos) mudar_estado(E_LIGADO, "a receber dados");
+                vTaskDelay(pdMS_TO_TICKS(1000));
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(200));
             }
-            char d[40];
-            snprintf(d, sizeof d, "canal %d %s", p->disc_comp.scn[escolha],
-                     p->disc_comp.service_name[escolha] ? p->disc_comp.service_name[escolha] : "");
-            mudar_estado(E_LIGANDO, d);
-            esp_spp_connect(ESP_SPP_SEC_AUTHENTICATE, ESP_SPP_ROLE_MASTER, p->disc_comp.scn[escolha], s_alvo);
-        } else {
-            s_ocupado = false;
-            s_falhas++;
-            mudar_estado(E_ERRO, "tacógrafo não responde");
-            tentar_daqui(s_falhas < 5 ? 10 : 60);
+            continue;
         }
-        break;
-    case ESP_SPP_OPEN_EVT:
-        if (p->open.status == ESP_SPP_SUCCESS) {
-            s_spp_handle = p->open.handle;
-            s_falhas = 0;
-            mac_txt(p->open.rem_bda, m);
-            mudar_estado(E_LIGADO, m);
-        } else {
-            s_ocupado = false;
-            s_falhas++;
-            mudar_estado(E_ERRO, "ligação recusada");
-            tentar_daqui(s_falhas < 5 ? 10 : 60);
+        // ligada e cifrada: prepara os canais
+        mudar_estado(E_LIGANDO, "a abrir os canais");
+        ble_gattc_exchange_mtu(s_conn, NULL, NULL);
+        vTaskDelay(pdMS_TO_TICKS(300));
+        if (!preparar_canais()) {
+            if (s_conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
         }
-        break;
-    case ESP_SPP_CLOSE_EVT:
-        s_spp_handle = 0;
-        s_ocupado = false;
-        mudar_estado(E_ERRO, "ligação fechada");
-        tentar_daqui(5);
-        break;
-    case ESP_SPP_DATA_IND_EVT: {
-        // dados do tacógrafo -> placa, em hex, 64 bytes por linha
-        static const char H[] = "0123456789abcdef";
-        const uint8_t *d = p->data_ind.data;
-        int resto = p->data_ind.len;
-        while (resto > 0) {
-            int n = resto > 64 ? 64 : resto;
-            char hex[130];
-            for (int i = 0; i < n; i++) { hex[2 * i] = H[d[i] >> 4]; hex[2 * i + 1] = H[d[i] & 15]; }
-            hex[2 * n] = 0;
-            placa_linha("$GB,DAD,%s", hex);
-            d += n;
-            resto -= n;
-        }
-        break;
-    }
-    default:
-        break;
+        // dá créditos ao tacógrafo (sem créditos ele não manda dados)
+        s_creditos = -1;
+        static const uint8_t dois = 0x02;
+        escrever(s_h_cred, s_p_cred, &dois, 1);
+        for (int i = 0; i < 30 && s_creditos < 0 && s_conn != BLE_HS_CONN_HANDLE_NONE; i++)
+            vTaskDelay(pdMS_TO_TICKS(100));
+        if (s_conn == BLE_HS_CONN_HANDLE_NONE) continue;
+        s_falhas = 0;
+        s_hdr = true;
+        char m[18];
+        mac_txt(&s_alvo, m);
+        mudar_estado(E_LIGADO, m);
+        s_pronto = true;
     }
 }
 
@@ -397,6 +770,13 @@ static int hex_val(char c)
     return -1;
 }
 
+static void desligar(void)
+{
+    if (s_conn != BLE_HS_CONN_HANDLE_NONE) ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+    if (ble_gap_disc_active()) ble_gap_disc_cancel();
+    if (ble_gap_conn_active()) ble_gap_conn_cancel();
+}
+
 static void comando(char *l)
 {
     if (strncmp(l, "$GB,", 4) != 0) return;
@@ -405,33 +785,37 @@ static void comando(char *l)
     if (!strncmp(c, "PIN,", 4)) {
         responder_pin(c + 4);
     } else if (!strncmp(c, "MAC,", 4)) {
-        uint8_t m[6];
-        if (txt_mac(c + 4, m)) {
-            alvo_guardar(m);
-            if (s_spp_handle) esp_spp_disconnect(s_spp_handle);
-            esp_bt_gap_cancel_discovery();
+        ble_addr_t a;
+        if (txt_mac(c + 4, &a)) {
+            alvo_guardar(&a);
+            desligar();
             s_ocupado = false;
             tentar_daqui(1);
         }
     } else if (!strcmp(c, "ESQ")) {
-        if (s_spp_handle) esp_spp_disconnect(s_spp_handle);
-        if (s_tem_alvo) esp_bt_gap_remove_bond_device(s_alvo);
+        desligar();
+        ble_store_clear();
         alvo_esquecer();
         s_ocupado = false;
         mudar_estado(E_SEMALVO, "tacógrafo esquecido");
         tentar_daqui(2);
     } else if (!strcmp(c, "PROC")) {
-        if (!s_spp_handle && !s_ocupado) tentar_daqui(0);
+        if (s_conn == BLE_HS_CONN_HANDLE_NONE) {
+            if (ble_gap_disc_active()) ble_gap_disc_cancel();
+            if (ble_gap_conn_active()) ble_gap_conn_cancel();
+            s_ocupado = false;
+            tentar_daqui(0);
+        }
     } else if (!strncmp(c, "ENV,", 4)) {
-        if (!s_spp_handle) return;
+        if (!s_pronto) return;
         static uint8_t b[256];
         int n = 0;
         for (const char *h = c + 4; h[0] && h[1] && n < (int)sizeof b; h += 2) {
-            int a = hex_val(h[0]), z = hex_val(h[1]);
-            if (a < 0 || z < 0) break;
-            b[n++] = (uint8_t)(a << 4 | z);
+            int x = hex_val(h[0]), z = hex_val(h[1]);
+            if (x < 0 || z < 0) break;
+            b[n++] = (uint8_t)(x << 4 | z);
         }
-        if (n) esp_spp_write(s_spp_handle, n, b);
+        if (n) escrever(s_h_fifo, s_p_fifo, b, n);
     }
 }
 
@@ -465,27 +849,26 @@ static void tarefa_controlo(void *arg)
 {
     (void)arg;
     int64_t ult_est = 0, ult_ver = 0;
+    bool direto = true;   // com tacógrafo conhecido, alterna: ligar direto / procurar
     while (true) {
         int64_t agora = esp_timer_get_time();
-        if (!s_spp_handle && !s_ocupado && !s_pin_pendente && !s_chave_pendente &&
+        if (s_sincronizado && s_conn == BLE_HS_CONN_HANDLE_NONE && !s_ocupado && !s_pin_pendente &&
             agora >= s_proxima_tentativa) {
             s_ocupado = true;
-            if (s_tem_alvo) {
-                char m[18];
-                mac_txt(s_alvo, m);
-                mudar_estado(E_LIGANDO, m);
-                if (esp_spp_start_discovery(s_alvo) != ESP_OK) {
-                    s_ocupado = false;
-                    tentar_daqui(10);
-                }
+            if (s_tem_alvo && direto) {
+                s_achado = true;
+                ligar_a(&s_alvo);
             } else {
-                s_n_vistos = 0;
-                mudar_estado(E_PROCURA, "");
-                if (esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, 10, 0) != ESP_OK) {
-                    s_ocupado = false;
-                    tentar_daqui(10);
-                }
+                comecar_procura();
             }
+            if (s_tem_alvo) direto = !direto;
+        }
+        // ligado mas sem cifrar há mais de 60 s (código não confirmado): desiste e tenta de novo
+        if (s_conn != BLE_HS_CONN_HANDLE_NONE && !s_cifrado && !s_pin_pendente &&
+            agora - s_ligado_desde > 60000000) {
+            ESP_LOGW(TAG, "emparelhamento parado: a desligar");
+            ble_gap_terminate(s_conn, BLE_ERR_REM_USER_CONN_TERM);
+            s_ligado_desde = agora;
         }
         // a placa pode ter arrancado depois: repete o estado de 2 em 2 s
         if (agora - ult_est > 2000000) {
@@ -511,6 +894,8 @@ void app_main(void)
     }
 
     s_tx_mutex = xSemaphoreCreateMutex();
+    s_op = xSemaphoreCreateBinary();
+    s_resp = xSemaphoreCreateBinary();
     const uart_config_t cfg = {
         .baud_rate = PLACA_BAUD,
         .data_bits = UART_DATA_8_BITS,
@@ -527,43 +912,36 @@ void app_main(void)
     placa_linha("$GB,VER,%s", PONTE_VERSAO);
     mudar_estado(E_INICIO, "");
 
-    // Bluetooth clássico apenas
-    ESP_ERROR_CHECK(esp_bt_controller_mem_release(ESP_BT_MODE_BLE));
-    esp_bt_controller_config_t bt_cfg = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_bt_controller_init(&bt_cfg));
-    ESP_ERROR_CHECK(esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT));
-    esp_bluedroid_config_t bd_cfg = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
-    bd_cfg.ssp_en = true;
-    ESP_ERROR_CHECK(esp_bluedroid_init_with_cfg(&bd_cfg));
-    ESP_ERROR_CHECK(esp_bluedroid_enable());
-
-    ESP_ERROR_CHECK(esp_bt_gap_register_callback(gap_cb));
-    ESP_ERROR_CHECK(esp_spp_register_callback(spp_cb));
-    esp_spp_cfg_t spp_cfg = {
-        .mode = ESP_SPP_MODE_CB,
-        .enable_l2cap_ertm = true,
-        .tx_buffer_size = 0,
-    };
-    ESP_ERROR_CHECK(esp_spp_enhanced_init(&spp_cfg));
-
-    // o tacógrafo mostra o PIN e o GuardBox escreve-o: só teclado
-    esp_bt_sp_param_t tipo = ESP_BT_SP_IOCAP_MODE;
-    esp_bt_io_cap_t iocap = ESP_BT_IO_CAP_IN;
-    esp_bt_gap_set_security_param(tipo, &iocap, sizeof(uint8_t));
-    esp_bt_pin_code_t vazio = {0};
-    esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_VARIABLE, 0, vazio);
-
     // Wi-Fi e internet para a placa grande (o rádio é partilhado com o Bluetooth)
     rede_iniciar();
+
+    // Bluetooth LE (NimBLE)
+    ESP_ERROR_CHECK(nimble_port_init());
+    ble_hs_cfg.reset_cb = on_reset;
+    ble_hs_cfg.sync_cb = on_sync;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    // o tacógrafo e o GuardBox mostram o mesmo código: "comparação numérica"
+    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_DISP_YES_NO;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 1;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_svc_gap_init();
+    ble_svc_gap_device_name_set("GuardBox-ponte");
+    ble_store_config_init();
+    ble_att_set_preferred_mtu(247);
 
     alvo_carregar();
     if (s_tem_alvo) {
         char m[18];
-        mac_txt(s_alvo, m);
+        mac_txt(&s_alvo, m);
         ESP_LOGI(TAG, "tacógrafo guardado: %s", m);
     }
     tentar_daqui(1);
 
+    nimble_port_freertos_init(tarefa_host);
     xTaskCreate(tarefa_uart, "uart", 4096, NULL, 10, NULL);
     xTaskCreate(tarefa_controlo, "controlo", 4096, NULL, 9, NULL);
+    xTaskCreate(tarefa_tacho, "tacho", 4096, NULL, 8, NULL);
 }

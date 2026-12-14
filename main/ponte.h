@@ -53,3 +53,16 @@ int ponte_http(const char *metodo, const char *url, const char *corpo,
                ponte_dados_cb cb, void *ctx, long long *tamanho);
 // Pede à ponte que se atualize com a versão publicada <tag> (ex.: "v0.7.0").
 void ponte_atualizar_ponte(const char *tag);
+
+// ---- dados do tacógrafo (0.8.3: a ponte 0.3.0 fala BLE com o DTCO 4.1)
+// Último valor de um dado (DID da ISO 16844-7) recebido há menos de max_s segundos.
+// Devolve o número de bytes (0 se não há valor recente).
+int  ponte_tacho_valor(uint16_t did, uint8_t *out, int max, int max_s);
+// Tempo em minutos (dados de 2 bytes); false se não há valor recente/válido.
+bool ponte_tacho_minutos(uint16_t did, int *min);
+// Atividade do motorista 1 segundo o tacógrafo: 0 descanso, 1 disponível,
+// 2 trabalho, 3 condução; -1 se não há dados recentes.
+int  ponte_tacho_atividade(void);
+// Pede à ponte, uns segundos depois de arrancar, que se atualize para <tag>
+// (ex.: "v0.8.3"). Enquanto ela se atualiza, os pedidos à internet esperam.
+void ponte_auto_atualizar(const char *tag);

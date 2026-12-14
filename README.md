@@ -32,8 +32,7 @@ A antena vai colada no para-brisa, virada para cima, longe do canto da antena Wi
 
 ## Ponte para o tacógrafo (VDO DTCO)
 
-O tacógrafo (DTCO-20876740) usa **Bluetooth clássico**; o ESP32-C6 da placa só tem BLE.
-Por isso um ESP32 original liga-se ao DTCO e passa os dados à placa pela serial.
+O tacógrafo (DTCO-20876740, **DTCO 4.1**) usa **Bluetooth de baixo consumo (BLE)**, como mostrou o registo da app TacoGuard do telemóvel (que já recebe os dados ao vivo). A ESP32 da ponte liga-se ao DTCO e passa os dados à placa pela serial; também dá internet à placa pelo Wi-Fi dela.
 
 | ESP32 (ponte) | JC4880P443 (barra de pinos 2×13) |
 |---|---|
@@ -43,18 +42,22 @@ Por isso um ESP32 original liga-se ao DTCO e passa os dados à placa pela serial
 | GPIO16 (RX2) | GPIO28 (TX da placa) |
 
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
-Ler os dados exige autorizar no tacógrafo com o cartão de condução inserido (consentimento ITS).
+Ler os dados exige, no tacógrafo com o cartão de condução inserido, responder **sim** a **"publicar"** (consentimento ITS).
 
-### Programa da ponte (pasta `ponte/`, versão 0.2.0)
+### Programa da ponte (pasta `ponte/`, versão 0.3.0)
 
-- Procura o tacógrafo pelo Bluetooth clássico (nome com "DTCO" ou "VDO") e guarda-o; da vez seguinte liga-se direto.
-- Emparelha: quando o tacógrafo mostra o PIN, o GuardBox abre sozinho um teclado numérico para o escrever.
-- Abre o canal série (SPP) e passa à placa tudo o que o tacógrafo mandar.
-- Na tela **TacoGuard** há o cartão **"Tacógrafo por Bluetooth"**: estado da ligação, aparelhos vistos, bytes recebidos e os botões **Escrever PIN**, **Procurar agora** e **Esquecer tacógrafo**.
-- Os dados recebidos ficam gravados no cartão SD em `gb/dtco_dados.txt`, para se estudar o formato. Ainda não são interpretados (horas, atividade): isso vem depois do primeiro teste real com o cartão de condução.
+- **Bluetooth de baixo consumo (NimBLE).** Até à 0.2.0 a ponte procurava por Bluetooth clássico e nunca via o DTCO 4.1.
+- **Procura** o tacógrafo pelo nome (`DTCO-…`) e guarda-o; das vezes seguintes liga-se direto ao endereço guardado (e volta a procurar se não der).
+- **Emparelha só uma vez**, por **comparação numérica**: o tacógrafo e o GuardBox mostram o mesmo código de 6 números; confirma-se com **OK** no tacógrafo. A chave fica guardada na ponte.
+- **Pede os dados como a app TacoGuard** (especificação "Smart tachograph version 2 – Transport protocol for ITS"): serviço de Diagnóstico `fa213def…`, canal de dados `e413960c…` e de créditos `e168d1a6…` (escrever sem resposta + indicação). Dá 2 créditos ao começar e 1 por cada pacote recebido; pede os dados do motorista 1 com ISO 14229 `22 F9xx` (pacote com cabeçalho `01 01`), um por segundo, com o estado (F903) a cada 4 pedidos e a velocidade (F902) a cada 2. Os dados que o tacógrafo diz não ter (`7F 22 31`) deixam de ser pedidos.
+- Cada valor vai à placa numa linha `$GB,TD,<DID>,<hex>`. O GuardBox mostra no cartão da ponte (TacoGuard) a **atividade** do tacógrafo, a **condução contínua**, a **pausa acumulada**, a **condução do dia** e **da semana**; e no painel o título do cartão TacoGuard passa a "Tacógrafo: <atividade> • contínua <tempo>".
+- **Uma ligação de cada vez:** o tacógrafo só aceita um aparelho ligado. Com a app TacoGuard do telemóvel ligada ao DTCO, a ponte não consegue ligar (e vice-versa).
+- Os bytes recebidos ficam também no cartão SD em `gb/dtco_dados.txt`.
+
+**Primeira ligação:** camião parado, ignição ligada, cartão no leitor 1 → no DTCO: **OK → Entrada condutor 1 → Bluetooth → Emparelhamento → OK**. No GuardBox (TacoGuard) tocar em **Procurar agora**. Quando aparecer **"Código …"** no GuardBox e o mesmo no tacógrafo, carregar em **OK** no tacógrafo. Desligar antes a app do telemóvel (ou o Bluetooth dele).
 
 - **Wi-Fi da ponte (desde a 0.2.0):** o Wi-Fi do ESP32-C6 da placa grande não apanha redes, por isso a ponte liga-se ao hotspot do celular e faz pela placa todos os pedidos à internet (atualização, base de radares e parks, Firebase). A rede escolhida no ecrã Wi-Fi do GuardBox é mandada à ponte; a procura de redes junta as que a ponte vê. Se o Wi-Fi próprio da placa ligar (por exemplo com uma antena IPEX), é esse que se usa.
-- **A ponte atualiza-se sozinha:** quando o GuardBox instala uma versão nova, manda a ponte instalar a mesma versão (`guardbox-ponte.bin` da Release) pelo Wi-Fi dela. Tem duas áreas de programa e volta à anterior se a nova não arrancar.
+- **A ponte atualiza-se sozinha:** 90 s depois de o GuardBox arrancar (com a ponte no Wi-Fi), ele pede-lhe que instale a mesma versão (`guardbox-ponte.bin` da Release); ela não regrava se já tiver essa versão. Desde a 0.3.0 a ponte faz **uma ligação segura de cada vez** (sem PSRAM não há memória para duas): antes, a atualização dela falhava porque a placa fazia pedidos à internet ao mesmo tempo. Agora a placa não pede nada enquanto a ponte se atualiza, e a ponte tenta até 3 vezes. Tem duas áreas de programa e volta à anterior se a nova não arrancar.
 
 **Gravar a ponte (só uma vez, pelo micro-USB):** arquivo `guardbox-ponte-completo.bin` (em Releases ou no artefato do Actions), endereço `0x0`, com o ESP Web Flasher no Chrome/Edge ou o app ESPFlash no celular. Se não gravar, segurar o botão **BOOT** da ESP32 ao ligar o cabo.
 
@@ -64,11 +67,13 @@ Protocolo entre a ponte e a placa (UART **921600**, linhas de texto; textos livr
 |---|---|---|
 | ponte → placa | `$GB,EST,<estado>,<detalhe>` | INICIO, PROCURA, LIGANDO, PIN, LIGADO, SEMALVO, ERRO |
 | ponte → placa | `$GB,VIS,<mac>,<nome>` | aparelho Bluetooth visto |
-| ponte → placa | `$GB,PIN?,<mac>` | o tacógrafo pede o PIN |
-| ponte → placa | `$GB,DAD,<hex>` | dados do tacógrafo |
+| ponte → placa | `$GB,PIN?,<mac>` | o tacógrafo pede para escrever um código |
+| ponte → placa | `$GB,NUM,<código>` | código do emparelhamento (o mesmo aparece no tacógrafo) |
+| ponte → placa | `$GB,DAD,<hex>` | bytes recebidos do tacógrafo (registo) |
+| ponte → placa | `$GB,TD,<did>,<hex>` / `$GB,TDX,<did>,<código>` | valor de um dado do tacógrafo / dado recusado |
 | placa → ponte | `$GB,PIN,<dígitos>` | PIN escrito na tela |
 | placa → ponte | `$GB,MAC,<mac>` / `$GB,ESQ` / `$GB,PROC` | ligar a este aparelho / esquecer / procurar |
-| placa → ponte | `$GB,ENV,<hex>` | mandar bytes ao tacógrafo |
+| placa → ponte | `$GB,ENV,<hex>` | mandar bytes ao tacógrafo (canal de dados) |
 | placa → ponte | `$GB,WIFI,<ssid>,<senha>` / `$GB,WPROC` | rede a usar / procurar redes |
 | ponte → placa | `$GB,WEST,<estado>,<rssi>,<ssid>` / `$GB,WREDE,…` / `$GB,WFIM,<n>` | estado do Wi-Fi / redes vistas |
 | placa → ponte | `$GB,REQ,<id>,<método>,<url>,<n>` + `$GB,RQB,<id>,<corpo>` + `$GB,RQE,<id>` | pedido HTTPS |
@@ -131,6 +136,11 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.3** – **tacógrafo por Bluetooth de baixo consumo (ponte 0.3.0).**
+  - O DTCO 4.1 só tem BLE: a ponte passou a falar BLE (NimBLE) e pede os dados como a app TacoGuard do telemóvel (ver "Ponte para o tacógrafo"). Emparelha uma vez por comparação de código (OK no tacógrafo).
+  - Cartão da ponte no TacoGuard com a atividade, condução contínua, pausa, condução do dia e da semana do tacógrafo; título do cartão TacoGuard no painel com a atividade e a condução contínua do tacógrafo.
+  - **Atualização da ponte corrigida:** uma ligação segura de cada vez na ponte; a placa já não a manda atualizar ao reiniciar (ficava sem memória com os pedidos da placa), pede-o 90 s depois de arrancar e não faz pedidos à internet enquanto a ponte se atualiza.
+  - Tela TacoGuard: o cartão Atividade ficou mais alto; a linha "há … • jornada desde … • km" já não fica por baixo dos botões Pausa/Martelo/Carga.
 - **v0.8.2** – **brilho automático pelo sol.** Em vez do horário fixo 20h–7h, o GuardBox calcula a altura do sol na posição do GPS: com o sol acima de +6° usa o brilho de dia, abaixo de −6° (fim do crepúsculo) o brilho da noite, e entre os dois vai baixando/subindo aos poucos (cerca de 2 % por segundo, sem saltos). Funciona em qualquer país e estação do ano, sem depender do fuso. Sem posição GPS ainda, usa o horário 20h–7h. Nas Configurações a opção chama-se agora **Brilho automático** (Auto / Desligado); os dois brilhos (dia e noite) continuam ajustáveis.
   - **Ícone de internet** na barra de cima, ao lado dos satélites: **verde** = ligado à internet (Wi-Fi da ponte ou da placa), **amarelo** = a ligar, **cinzento apagado** = sem internet.
 - **v0.8.1** – **corrige a atualização para a 0.8.0.** A 0.8.0 montava/formatava um SPIFFS de 6 MB no arranque e a placa reiniciava antes de confirmar a versão nova, por isso voltava sozinha à 0.7.2 (proteção de rollback). Agora o registo das jornadas é gravado diretamente na partição "storage", um setor de 4 KB por jornada (cabeçalho "JRN1" + início + eventos), sem sistema de ficheiros e sem formatação.
@@ -191,7 +201,7 @@ Tela deitada (800×480):
 3. ~~SpeedGuard: base de radares e parks no cartão SD, avisos a 1000/800/500/400/300/100 m~~ (feito na 0.5.0)
 4. ~~Sincronização com o Firebase do SpeedGuard (reportes, avisos e parks)~~ (feito na 0.5.0; precisa do Wi-Fi a funcionar)
 5. Wi-Fi do ESP32-C6 (a procura não vê redes; ver v0.4.2; o conector de antena IPEX do módulo está vazio). ~~Contorno: internet pelo Wi-Fi da ponte~~ (feito na 0.7.0)
-6. Ponte Bluetooth com o tacógrafo VDO (ESP32-WROOM-32D): ~~procura, emparelhamento com PIN, canal série e estado na tela~~ (feito na 0.6.0, falta testar com o cartão); depois interpretar os dados ITS e ligar ao celular
+6. Ponte Bluetooth com o tacógrafo VDO (ESP32-WROOM-32D): ~~procura, emparelhamento, dados do motorista 1 por BLE~~ (feito na 0.8.3 / ponte 0.3.0, falta o teste no camião); depois usar a atividade do tacógrafo nas contas do TacoGuard (em vez do GPS)
 
 ## Reportar radares e avisos pela placa
 
@@ -216,7 +226,7 @@ Tela deitada (800×480):
 - Se o app não encontrar a placa num conector USB-C, experimentar o outro (a placa tem dois: Full Speed e High Speed).
 - Depois, a placa liga ao **hotspot do celular**, consulta a versão mais recente em **Releases** do GitHub e, se houver versão nova, pergunta na tela antes de instalar (`guardbox.bin`).
 - Cada envio para `main` com versão nova em `main/main.c` (`GUARDBOX_VERSION`) gera uma Release automaticamente.
-- A ESP32 da ponte atualiza-se sozinha a seguir ao GuardBox (`guardbox-ponte.bin`, pelo Wi-Fi dela). A primeira gravação da ponte 0.2.0 é pelo micro-USB (`guardbox-ponte-completo.bin`).
+- A ESP32 da ponte atualiza-se sozinha 90 s depois de o GuardBox arrancar (`guardbox-ponte.bin`, pelo Wi-Fi dela). A primeira gravação é pelo micro-USB (`guardbox-ponte-completo.bin`); se a ponte continuar na 0.2.0 depois de atualizar o GuardBox, gravar a 0.3.0 pelo micro-USB.
 - Sem Wi-Fi próprio, a placa descarrega a versão nova pela ponte.
 
 ## Compilar
