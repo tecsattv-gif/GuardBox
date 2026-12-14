@@ -10,7 +10,7 @@ typedef struct {
     bool     presente;         // a ponte falou nos últimos 6 s
     char     versao[12];       // versão do programa da ponte
     char     estado[12];       // tacógrafo: INICIO PROCURA LIGANDO PIN LIGADO SEMALVO ERRO
-    char     detalhe[48];
+    char     detalhe[96];
     bool     pede_pin;         // o tacógrafo pede o PIN
     char     numero[8];        // número a confirmar (se houver)
     uint32_t bytes;            // bytes recebidos do tacógrafo desde o arranque

@@ -73,7 +73,7 @@ static const char *EST_TXT[] = {"INICIO", "PROCURA", "LIGANDO", "PIN", "LIGADO",
 #define UUID_CREDITOS "e168d1a6-304f-42b4-ab96-4cd1d4efebd9"
 
 static volatile estado_t s_estado = E_INICIO;
-static char s_detalhe[48] = "";
+static char s_detalhe[96] = "";
 static volatile bool s_sincronizado = false;   // NimBLE pronto
 static uint8_t s_own_addr_type;
 static volatile int64_t s_proxima_tentativa = 0;
@@ -465,7 +465,7 @@ static bool pedir_seguranca(void)
     if (rc == BLE_HS_EALREADY) {
         // já está a cifrar (o tacógrafo pediu): espera
     } else if (rc != 0) {
-        char d[40];
+        char d[64];
         snprintf(d, sizeof d, "emparelhar não começou (%d)", rc);
         fase(d);
         return false;
@@ -487,7 +487,7 @@ static bool subscrever(uint16_t cccd, uint8_t props)
         if (rc == 0) return true;
         ESP_LOGW(TAG, "ligar avisos: %d", rc);
         if (t == 0 && erro_de_seguranca(rc) && pedir_seguranca()) continue;
-        char d[40];
+        char d[64];
         snprintf(d, sizeof d, "ligar avisos falhou (%d)", rc);
         fase(d);
         return false;
@@ -516,7 +516,7 @@ static bool preparar_canais(void)
         if (!strcmp(s_chr[i].uuid, UUID_CREDITOS)) i_cred = i;
     }
     if (i_fifo < 0 || i_cred < 0) {
-        char d[40];
+        char d[64];
         snprintf(d, sizeof d, "sem canal de diagnóstico (%d serv.)", s_n_svc);
         fase(d);
         return false;
@@ -623,7 +623,7 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
         } else {
             ESP_LOGW(TAG, "cifrar falhou %d", ev->enc_change.status);
             {
-                char d[40];
+                char d[64];
                 snprintf(d, sizeof d, "emparelhar falhou (%d)", ev->enc_change.status);
                 fase(d);
             }
@@ -690,7 +690,7 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
         s_op_rc = BLE_HS_ENOTCONN;
         xSemaphoreGive(s_op);      // solta quem estiver à espera
         xSemaphoreGive(s_resp);
-        char d[48];
+        char d[96];
         if (s_fase[0]) snprintf(d, sizeof d, "caiu (%d): %s", r, s_fase);
         else snprintf(d, sizeof d, "ligação fechada (%d)", r);
         mudar_estado(E_ERRO, d);
