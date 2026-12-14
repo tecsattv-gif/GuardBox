@@ -1216,6 +1216,8 @@ static void atualizar_ponte_tela(const ponte_info_t *p)
                       p->ota[0] ? "  •  " : "");
         if (p->ota[0] && n < (int)sizeof b) n += snprintf(b + n, sizeof b - n, "%s", p->ota);
     }
+    if (p->ult_erro[0] && strcmp(p->estado, "LIGADO") && n < (int)sizeof b)
+        n += snprintf(b + n, sizeof b - n, "\nÚltimo erro: %s", p->ult_erro);
     if (p->vistos[0] && strcmp(p->estado, "LIGADO") && n < (int)sizeof b)
         n += snprintf(b + n, sizeof b - n, "\nVistos: %s", p->vistos);
     else if (p->ult_hex[0] && n < (int)sizeof b)

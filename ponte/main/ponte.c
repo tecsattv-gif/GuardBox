@@ -638,6 +638,11 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
     case BLE_GAP_EVENT_PASSKEY_ACTION: {
         struct ble_sm_io io = {0};
         io.action = ev->passkey.params.action;
+        {
+            char d[40];
+            snprintf(d, sizeof d, "código pedido (tipo %d)", io.action);
+            fase(d);
+        }
         if (io.action == BLE_SM_IOACT_NUMCMP) {
             // o mesmo código aparece no tacógrafo: confirma-se lá com OK
             placa_linha("$GB,NUM,%06lu", (unsigned long)ev->passkey.params.numcmp);
@@ -998,7 +1003,9 @@ void app_main(void)
     ble_hs_cfg.sync_cb = on_sync;
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
     // o tacógrafo e o GuardBox mostram o mesmo código: "comparação numérica"
-    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_DISP_YES_NO;
+    // 0.3.2: ecrã + teclado, como o telefone (com o telefone o DTCO usa a
+    // comparação de código; se pedir para escrever um código, abre o teclado)
+    ble_hs_cfg.sm_io_cap = BLE_SM_IO_CAP_KEYBOARD_DISP;
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_mitm = 1;
     ble_hs_cfg.sm_sc = 1;

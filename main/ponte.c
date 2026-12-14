@@ -172,6 +172,8 @@ static void tratar(char *l)
         if (strcmp(est, "PIN") != 0) s_info.pede_pin = false;
         if (!strcmp(est, "LIGADO") || !strcmp(est, "PROCURA")) s_info.numero[0] = 0;   // código já usado
         if (!strcmp(est, "PROCURA")) s_info.vistos[0] = 0;
+        if (!strcmp(est, "ERRO") && det && det[0]) snprintf(s_info.ult_erro, sizeof s_info.ult_erro, "%s", det);
+        if (!strcmp(est, "LIGADO")) s_info.ult_erro[0] = 0;
     } else if (!strncmp(c, "PIN?", 4)) {
         s_info.pede_pin = true;
     } else if (!strncmp(c, "NUM,", 4)) {

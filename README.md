@@ -44,7 +44,7 @@ O tacógrafo (DTCO-20876740, **DTCO 4.1**) usa **Bluetooth de baixo consumo (BLE
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
 Ler os dados exige, no tacógrafo com o cartão de condução inserido, responder **sim** a **"publicar"** (consentimento ITS).
 
-### Programa da ponte (pasta `ponte/`, versão 0.3.1)
+### Programa da ponte (pasta `ponte/`, versão 0.3.2)
 
 - **Bluetooth de baixo consumo (NimBLE).** Até à 0.2.0 a ponte procurava por Bluetooth clássico e nunca via o DTCO 4.1.
 - **Procura** o tacógrafo pelo nome (`DTCO-…`) e guarda-o; das vezes seguintes liga-se direto ao endereço guardado (e volta a procurar se não der).
@@ -136,6 +136,9 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.5** – **ponte 0.3.2: emparelhamento como o telefone.**
+  - A ponte apresenta-se ao tacógrafo com "ecrã e teclado" (como o telefone), para o DTCO usar o mesmo tipo de emparelhamento (código nos dois aparelhos + OK no tacógrafo; se pedir para escrever um código, o GuardBox abre o teclado).
+  - Cartão da ponte: linha **"Último erro: …"** que fica no ecrã até a ligação dar certo (antes o erro passava em poucos segundos).
 - **v0.8.4** – **ponte 0.3.1: a ligação ao tacógrafo já não fica presa.**
   - Na 0.3.0, depois de uma primeira falha, um sinal antigo fazia a operação seguinte parecer falhar logo; a ponte desligava-se a si própria sem parar ("ligação fechada (534)"). Corrigido: o sinal é limpo antes de cada operação.
   - Como a app do telemóvel, a ponte primeiro abre os canais e só pede o emparelhamento (código + OK no tacógrafo) se o tacógrafo o exigir; espera até 90 s pela confirmação.

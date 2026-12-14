@@ -21,6 +21,7 @@ typedef struct {
     int      wifi_rssi;
     char     wifi_ssid[33];
     char     ota[24];          // atualização da própria ponte (texto curto)
+    char     ult_erro[96];     // 0.8.5: último erro da ligação ao tacógrafo (fica no ecrã)
 } ponte_info_t;
 
 typedef struct {
