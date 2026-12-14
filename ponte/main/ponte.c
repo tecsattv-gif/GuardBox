@@ -54,7 +54,6 @@
 #include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
-#include "services/gap/ble_svc_gap.h"
 #include "comum.h"
 
 void ble_store_config_init(void);
@@ -927,8 +926,6 @@ void app_main(void)
     ble_hs_cfg.sm_sc = 1;
     ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-    ble_svc_gap_init();
-    ble_svc_gap_device_name_set("GuardBox-ponte");
     ble_store_config_init();
     ble_att_set_preferred_mtu(247);
 
