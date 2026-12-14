@@ -84,6 +84,7 @@ static volatile bool s_cifrado = false;
 static volatile int s_falhas = 0;
 static volatile int64_t s_ligado_desde = 0;
 static volatile bool s_a_preparar_falhou = false;   // à espera que a ligação caia
+static volatile bool s_religar_ja = false;          // 0.3.4: religar logo depois de cair
 
 static ble_addr_t s_alvo;
 static volatile bool s_tem_alvo = false;
@@ -461,11 +462,14 @@ static bool erro_de_seguranca(int rc)
 }
 
 // 0.3.1: como o telefone, só pede o emparelhamento/cifra quando o tacógrafo o exige
-static bool pedir_seguranca(void)
+static bool pedir_seguranca(int motivo)
 {
     if (s_cifrado) return true;
-    fase("a emparelhar");
-    mudar_estado(E_LIGANDO, "a emparelhar: tacógrafo em Emparelhamento");
+    char m[64];
+    snprintf(m, sizeof m, "a emparelhar (pedido %d)", motivo);
+    fase(m);
+    snprintf(m, sizeof m, "a emparelhar (%d): tacógrafo em Emparelhamento", motivo);
+    mudar_estado(E_LIGANDO, m);
     int rc = ble_gap_security_initiate(s_conn);
     if (rc == BLE_HS_EALREADY) {
         // já está a cifrar (o tacógrafo pediu): espera
@@ -491,7 +495,7 @@ static bool subscrever(uint16_t cccd, uint8_t props)
         int rc = op_esperar(5000);
         if (rc == 0) return true;
         ESP_LOGW(TAG, "ligar avisos: %d", rc);
-        if (t == 0 && erro_de_seguranca(rc) && pedir_seguranca()) continue;
+        if (t == 0 && erro_de_seguranca(rc) && pedir_seguranca(rc - BLE_HS_ERR_ATT_BASE)) continue;
         char d[64];
         snprintf(d, sizeof d, "ligar avisos falhou (%d)", rc);
         fase(d);
@@ -659,6 +663,9 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
             // a chave guardada já não serve (o tacógrafo esqueceu-nos): apaga e volta a emparelhar
             if (ble_gap_conn_find(ev->enc_change.conn_handle, &desc) == 0)
                 ble_store_util_delete_peer(&desc.peer_id_addr);
+            // 0.3.4: tempo esgotado (o tacógrafo ignorou o pedido nesta ligação):
+            // volta a ligar já, numa ligação nova, como faz o telefone
+            if (ev->enc_change.status == BLE_HS_ETIMEOUT) s_religar_ja = true;
             mudar_estado(E_ERRO, "emparelhar falhou: pôr o tacógrafo em Emparelhamento");
             ble_gap_terminate(ev->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         }
@@ -729,8 +736,13 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
         else snprintf(d, sizeof d, "ligação fechada (%d)", r);
         mudar_estado(E_ERRO, d);
         s_fase[0] = 0;
-        s_falhas++;
-        tentar_daqui(s_falhas < 5 ? 5 : 30);
+        if (s_religar_ja) {
+            s_religar_ja = false;
+            tentar_daqui(1);
+        } else {
+            s_falhas++;
+            tentar_daqui(s_falhas < 5 ? 5 : 30);
+        }
         return 0;
     }
     default:
@@ -840,6 +852,13 @@ static void tarefa_tacho(void *a)
             }
             continue;
         }
+        // 0.3.4: o tacógrafo em "estabel. ligação" pode ser ele a pedir o
+        // emparelhamento logo a seguir à ligação; dá-lhe 4 s antes de abrir os canais
+        fase("à espera do tacógrafo");
+        for (int i = 0; i < 40 && !s_cifrado && s_conn != BLE_HS_CONN_HANDLE_NONE && !s_pin_pendente; i++)
+            vTaskDelay(pdMS_TO_TICKS(100));
+        while (s_pin_pendente && s_conn != BLE_HS_CONN_HANDLE_NONE) vTaskDelay(pdMS_TO_TICKS(200));
+        if (s_conn == BLE_HS_CONN_HANDLE_NONE) continue;
         // ligada: prepara os canais
         mudar_estado(E_LIGANDO, "a abrir os canais");
         ble_gattc_exchange_mtu(s_conn, NULL, NULL);
