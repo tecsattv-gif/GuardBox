@@ -430,6 +430,17 @@ bool rede_comando(char *l)
     return false;
 }
 
+// IP do telefone (o hotspot é a "porta de entrada" da rede da ponte)
+bool rede_gateway(char *out, size_t n)
+{
+    if (s_w != W_LIGADO) return false;
+    esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    esp_netif_ip_info_t ip;
+    if (!nif || esp_netif_get_ip_info(nif, &ip) != ESP_OK || ip.gw.addr == 0) return false;
+    snprintf(out, n, IPSTR, IP2STR(&ip.gw));
+    return true;
+}
+
 void rede_estado_periodico(void)
 {
     char b[64];

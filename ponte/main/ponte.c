@@ -50,11 +50,24 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "driver/uart.h"
+#include "esp_bt.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
 #include "host/util/util.h"
 #include "comum.h"
+#include "esp_http_client.h"
+
+// 0.4.0: o DTCO 4.1 não aceita emparelhar com a ponte (erros 13 e 7 nos
+// testes de 14 dez 2026). Os dados do tacógrafo vêm agora da app TacoGuard
+// do telefone (que está ligada ao tacógrafo), pelo Wi-Fi do hotspot. O código
+// BLE fica guardado mas desligado, para a ponte não ocupar o tacógrafo.
+#define USAR_BLE_TACHO 0
+#define TEL_PORTA      47800
+#if !USAR_BLE_TACHO
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#endif
 
 void ble_store_config_init(void);
 
@@ -934,6 +947,9 @@ static void comando(char *l)
 {
     if (strncmp(l, "$GB,", 4) != 0) return;
     if (rede_comando(l)) return;
+#if !USAR_BLE_TACHO
+    return;   // sem Bluetooth: os botões do tacógrafo (PIN, procurar, esquecer) não fazem nada
+#endif
     char *c = l + 4;
     if (!strncmp(c, "PIN,", 4)) {
         responder_pin(c + 4);
@@ -1039,6 +1055,85 @@ static void tarefa_controlo(void *arg)
     }
 }
 
+// ------------------------------------------------------------------ dados pelo telefone (0.4.0)
+
+static char s_tel_buf[3072];
+static int s_tel_n;
+
+static esp_err_t tel_evento(esp_http_client_event_t *ev)
+{
+    if (ev->event_id == HTTP_EVENT_ON_DATA && ev->data_len > 0) {
+        int k = ev->data_len;
+        if (s_tel_n + k > (int)sizeof s_tel_buf - 1) k = (int)sizeof s_tel_buf - 1 - s_tel_n;
+        if (k > 0) { memcpy(s_tel_buf + s_tel_n, ev->data, k); s_tel_n += k; }
+    }
+    return ESP_OK;
+}
+
+// pede os dados à app; devolve -1 (não responde), 0 (sem dados do tacógrafo) ou o nº de dados
+static int ler_telefone(const char *ip, bool *app_ligada)
+{
+    char url[48];
+    snprintf(url, sizeof url, "http://%s:%d/", ip, TEL_PORTA);
+    esp_http_client_config_t cfg = {
+        .url = url,
+        .timeout_ms = 1500,
+        .event_handler = tel_evento,
+        .disable_auto_redirect = true,
+    };
+    s_tel_n = 0;
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return -1;
+    esp_err_t e = esp_http_client_perform(c);
+    int st = e == ESP_OK ? esp_http_client_get_status_code(c) : -1;
+    esp_http_client_cleanup(c);
+    if (st != 200) return -1;
+    s_tel_buf[s_tel_n] = 0;
+    int n = 0;
+    *app_ligada = false;
+    for (char *l = strtok(s_tel_buf, "\n"); l; l = strtok(NULL, "\n")) {
+        size_t len = strlen(l);
+        if (len && l[len - 1] == '\r') l[--len] = 0;
+        if (!strncmp(l, "TG,1,", 5)) { *app_ligada = l[5] == '1'; continue; }
+        if (strncmp(l, "TD,", 3) != 0) continue;
+        // TD,<did>,<hex>,<idade>  ->  $GB,TD,<did>,<hex>
+        char *a = strchr(l + 3, ','), *b = a ? strchr(a + 1, ',') : NULL;
+        if (!a) continue;
+        if (b) *b = 0;
+        placa_linha("$GB,TD,%s", l + 3);
+        n++;
+    }
+    return n;
+}
+
+static void tarefa_telefone(void *arg)
+{
+    (void)arg;
+    int ult = -2;           // último resultado mostrado
+    int falhas = 0;
+    mudar_estado(E_SEMALVO, "à espera da app TacoGuard no telefone");
+    while (true) {
+        char ip[20];
+        bool ligada = false;
+        int r = -1;
+        if (rede_gateway(ip, sizeof ip)) r = ler_telefone(ip, &ligada);
+        if (r < 0 && ++falhas < 5) {          // uma falha solta não muda o estado
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+        if (r >= 0) falhas = 0;
+        int cod = r > 0 ? 2 : (r == 0 ? (ligada ? 1 : 0) : -1);
+        if (cod != ult) {
+            ult = cod;
+            if (cod == 2) mudar_estado(E_LIGADO, "pelo telefone (app TacoGuard)");
+            else if (cod == 1) mudar_estado(E_LIGANDO, "a app está a ligar ao tacógrafo");
+            else if (cod == 0) mudar_estado(E_SEMALVO, "a app TacoGuard não está ligada ao tacógrafo");
+            else mudar_estado(E_SEMALVO, "a app TacoGuard do telefone não responde");
+        }
+        vTaskDelay(pdMS_TO_TICKS(2000));
+    }
+}
+
 void app_main(void)
 {
     esp_err_t e = nvs_flash_init();
@@ -1069,6 +1164,7 @@ void app_main(void)
     // Wi-Fi e internet para a placa grande (o rádio é partilhado com o Bluetooth)
     rede_iniciar();
 
+#if USAR_BLE_TACHO
     // Bluetooth LE (NimBLE)
     ESP_ERROR_CHECK(nimble_port_init());
     ble_hs_cfg.reset_cb = on_reset;
@@ -1095,7 +1191,11 @@ void app_main(void)
     tentar_daqui(1);
 
     nimble_port_freertos_init(tarefa_host);
+    xTaskCreate(tarefa_tacho, "tacho", 4096, NULL, 8, NULL);
+#else
+    esp_bt_controller_mem_release(ESP_BT_MODE_BTDM);   // memória do Bluetooth para as ligações seguras
+    xTaskCreate(tarefa_telefone, "telefone", 6144, NULL, 8, NULL);
+#endif
     xTaskCreate(tarefa_uart, "uart", 4096, NULL, 10, NULL);
     xTaskCreate(tarefa_controlo, "controlo", 4096, NULL, 9, NULL);
-    xTaskCreate(tarefa_tacho, "tacho", 4096, NULL, 8, NULL);
 }

@@ -44,7 +44,10 @@ O tacógrafo (DTCO-20876740, **DTCO 4.1**) usa **Bluetooth de baixo consumo (BLE
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
 Ler os dados exige, no tacógrafo com o cartão de condução inserido, responder **sim** a **"publicar"** (consentimento ITS).
 
-### Programa da ponte (pasta `ponte/`, versão 0.3.5)
+### Programa da ponte (pasta `ponte/`, versão 0.4.0)
+
+> **Desde a 0.4.0 os dados do tacógrafo vêm da app TacoGuard do telefone pelo Wi-Fi do hotspot** (o DTCO 4.1 não aceitou emparelhar com a ponte). O que está abaixo sobre Bluetooth descreve o código BLE, que fica guardado mas desligado (`USAR_BLE_TACHO 0` em `ponte/main/ponte.c`).
+
 
 - **Bluetooth de baixo consumo (NimBLE).** Até à 0.2.0 a ponte procurava por Bluetooth clássico e nunca via o DTCO 4.1.
 - **Procura** o tacógrafo pelo nome (`DTCO-…`) e, havendo vários (parque de camiões), escolhe o de **sinal mais forte** (o da cabine, acima de −75 dBm); guarda-o e daí em diante só aceita esse (liga-se direto ao endereço guardado e volta a procurar se não der).
@@ -136,6 +139,10 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.8** – **tacógrafo pelo telefone (ponte 0.4.0).**
+  - Nos testes o DTCO 4.1 nunca aceitou emparelhar com a ponte (erro 13 = não responde ao pedido, erro 7 = corta a ligação), mas aceita o telefone, onde a app TacoGuard já recebe os dados ao vivo. Agora a app TacoGuard (1.16.0) serve esses dados na rede do hotspot (`http://<telefone>:47800/`) e a ponte pede-os de 2 em 2 s ao telefone (o "gateway" do Wi-Fi dela) e passa-os à placa como `$GB,TD`. O GuardBox mostra-os como antes: cartão da ponte, título do cartão TacoGuard no painel e ícone do tacógrafo **verde**.
+  - A ponte deixou de usar Bluetooth (o código BLE fica guardado, desligado) para não ocupar o tacógrafo, que só aceita uma ligação. Os botões Escrever PIN / Procurar agora / Esquecer tacógrafo deixam de ter efeito.
+  - Estados no cartão: "pelo telefone (app TacoGuard)" (a receber), "a app TacoGuard não está ligada ao tacógrafo", "a app TacoGuard do telefone não responde".
 - **v0.8.7** – **ponte 0.3.5: emparelhar logo ao ligar.** O teste mostrou "a emparelhar (5)" (o DTCO exige emparelhamento com código) e "emparelhar falhou (13)" (o pedido feito ~8 s depois de ligar não tinha resposta). Sem chave guardada desse tacógrafo, a ponte pede agora o emparelhamento logo a seguir à ligação, antes de ler os canais, como o telefone.
 - **v0.8.6** – **ponte 0.3.4: só o tacógrafo do seu camião; emparelhamento como o telefone.**
   - Num parque com outros camiões a ponte apanhava o primeiro DTCO que visse (no teste ligou ao DTCO-21141295 de outro camião). Agora procura 8 s e fica com o tacógrafo de **sinal mais forte** (o da cabine); tacógrafos com sinal abaixo de −75 dBm são de outros camiões e não são usados. Depois de ligar uma vez, **só aceita esse tacógrafo** (o botão **Esquecer tacógrafo** apaga-o, para mudar de camião).
