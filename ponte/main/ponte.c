@@ -88,6 +88,11 @@ static volatile bool s_a_preparar_falhou = false;   // à espera que a ligação
 static ble_addr_t s_alvo;
 static volatile bool s_tem_alvo = false;
 static volatile bool s_achado = false;
+// 0.3.3: candidato da procura (o tacógrafo de sinal mais forte)
+#define RSSI_CABINE (-75)    // dBm: mais fraco que isto é de outro camião
+static ble_addr_t s_cand_addr;
+static int s_cand_rssi = -127;
+static char s_cand_nome[40] = "";
 static ble_addr_t s_achado_addr;
 
 static volatile bool s_pin_pendente = false;
@@ -579,23 +584,47 @@ static int gap_ev(struct ble_gap_event *ev, void *arg)
             nome[n] = 0;
         }
         bool e_alvo = s_tem_alvo && !ble_addr_cmp(&ev->disc.addr, &s_alvo);
+        int rssi = ev->disc.rssi;
         if (nome[0] && !ja_visto(&ev->disc.addr)) {
             mac_txt(&ev->disc.addr, m);
-            placa_linha("$GB,VIS,%s,%s", m, nome);
+            placa_linha("$GB,VIS,%s,%s (%d dBm)", m, nome, rssi);
         }
-        if (!s_achado && (e_alvo || (nome[0] && parece_tacografo(nome)))) {
-            ESP_LOGI(TAG, "tacógrafo encontrado: %s", nome);
+        if (s_achado) return 0;
+        if (e_alvo) {
+            // o tacógrafo já conhecido: liga logo
+            ESP_LOGI(TAG, "tacógrafo conhecido encontrado: %s", nome);
             s_achado = true;
             s_achado_addr = ev->disc.addr;
             ble_gap_disc_cancel();
             ligar_a(&s_achado_addr);
+        } else if (!s_tem_alvo && nome[0] && parece_tacografo(nome) && rssi > s_cand_rssi) {
+            // 0.3.3: num parque há outros camiões; fica com o tacógrafo de sinal
+            // mais forte (o da cabine, a 1 m) e decide no fim da procura
+            s_cand_rssi = rssi;
+            s_cand_addr = ev->disc.addr;
+            snprintf(s_cand_nome, sizeof s_cand_nome, "%s", nome);
         }
         return 0;
     }
     case BLE_GAP_EVENT_DISC_COMPLETE:
         if (!s_achado) {
+            if (s_cand_rssi >= RSSI_CABINE) {
+                ESP_LOGI(TAG, "tacógrafo mais perto: %s (%d dBm)", s_cand_nome, s_cand_rssi);
+                s_achado = true;
+                s_achado_addr = s_cand_addr;
+                ligar_a(&s_achado_addr);
+                return 0;
+            }
             s_ocupado = false;
-            mudar_estado(E_SEMALVO, "nenhum DTCO visível");
+            if (s_cand_rssi > -127) {
+                char d[80];
+                snprintf(d, sizeof d, "só tacógrafos longe: %s (%d dBm)", s_cand_nome, s_cand_rssi);
+                mudar_estado(E_SEMALVO, d);
+            } else if (s_tem_alvo) {
+                mudar_estado(E_SEMALVO, "o seu tacógrafo não está visível");
+            } else {
+                mudar_estado(E_SEMALVO, "nenhum DTCO visível");
+            }
             tentar_daqui(10);
         }
         return 0;
@@ -713,11 +742,13 @@ static void comecar_procura(void)
 {
     s_n_vistos = 0;
     s_achado = false;
+    s_cand_rssi = -127;
+    s_cand_nome[0] = 0;
     mudar_estado(E_PROCURA, "");
     struct ble_gap_disc_params p = {0};
     p.passive = 0;               // ativa: o nome costuma vir na resposta à procura
     p.filter_duplicates = 0;     // o nome pode chegar no 2.º pacote
-    int rc = ble_gap_disc(s_own_addr_type, 12000, &p, gap_ev, NULL);
+    int rc = ble_gap_disc(s_own_addr_type, 8000, &p, gap_ev, NULL);
     if (rc != 0) {
         ESP_LOGW(TAG, "ble_gap_disc %d", rc);
         s_ocupado = false;

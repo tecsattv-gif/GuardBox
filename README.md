@@ -44,10 +44,10 @@ O tacógrafo (DTCO-20876740, **DTCO 4.1**) usa **Bluetooth de baixo consumo (BLE
 Não usar os pinos TX/RX marcados da ESP32 (serial de gravação).
 Ler os dados exige, no tacógrafo com o cartão de condução inserido, responder **sim** a **"publicar"** (consentimento ITS).
 
-### Programa da ponte (pasta `ponte/`, versão 0.3.2)
+### Programa da ponte (pasta `ponte/`, versão 0.3.3)
 
 - **Bluetooth de baixo consumo (NimBLE).** Até à 0.2.0 a ponte procurava por Bluetooth clássico e nunca via o DTCO 4.1.
-- **Procura** o tacógrafo pelo nome (`DTCO-…`) e guarda-o; das vezes seguintes liga-se direto ao endereço guardado (e volta a procurar se não der).
+- **Procura** o tacógrafo pelo nome (`DTCO-…`) e, havendo vários (parque de camiões), escolhe o de **sinal mais forte** (o da cabine, acima de −75 dBm); guarda-o e daí em diante só aceita esse (liga-se direto ao endereço guardado e volta a procurar se não der).
 - **Emparelha só uma vez**, por **comparação numérica**: o tacógrafo e o GuardBox mostram o mesmo código de 6 números; confirma-se com **OK** no tacógrafo. A chave fica guardada na ponte. Desde a 0.3.1 o emparelhamento só é pedido quando o tacógrafo o exige (ao ligar os avisos), como faz o telefone.
 - **Pede os dados como a app TacoGuard** (especificação "Smart tachograph version 2 – Transport protocol for ITS"): serviço de Diagnóstico `fa213def…`, canal de dados `e413960c…` e de créditos `e168d1a6…` (escrever sem resposta + indicação). Dá 2 créditos ao começar e 1 por cada pacote recebido; pede os dados do motorista 1 com ISO 14229 `22 F9xx` (pacote com cabeçalho `01 01`), um por segundo, com o estado (F903) a cada 4 pedidos e a velocidade (F902) a cada 2. Os dados que o tacógrafo diz não ter (`7F 22 31`) deixam de ser pedidos.
 - Cada valor vai à placa numa linha `$GB,TD,<DID>,<hex>`. O GuardBox mostra no cartão da ponte (TacoGuard) a **atividade** do tacógrafo, a **condução contínua**, a **pausa acumulada**, a **condução do dia** e **da semana**; e no painel o título do cartão TacoGuard passa a "Tacógrafo: <atividade> • contínua <tempo>".
@@ -136,6 +136,9 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.6** – **ponte 0.3.3: só o tacógrafo do seu camião.**
+  - Num parque com outros camiões a ponte apanhava o primeiro DTCO que visse (no teste ligou ao DTCO-21141295 de outro camião). Agora procura 8 s e fica com o tacógrafo de **sinal mais forte** (o da cabine); tacógrafos com sinal abaixo de −75 dBm são de outros camiões e não são usados. Depois de ligar uma vez, **só aceita esse tacógrafo** (o botão **Esquecer tacógrafo** apaga-o, para mudar de camião).
+  - A lista "Vistos" mostra também o sinal de cada aparelho (dBm).
 - **v0.8.5** – **ponte 0.3.2: emparelhamento como o telefone.**
   - A ponte apresenta-se ao tacógrafo com "ecrã e teclado" (como o telefone), para o DTCO usar o mesmo tipo de emparelhamento (código nos dois aparelhos + OK no tacógrafo; se pedir para escrever um código, o GuardBox abre o teclado).
   - Cartão da ponte: linha **"Último erro: …"** que fica no ecrã até a ligação dar certo (antes o erro passava em poucos segundos).
