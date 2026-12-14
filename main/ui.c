@@ -1015,7 +1015,7 @@ static void atualizar_rodape_pausa(const taco_info_t *t)
             snprintf(b, sizeof b, "Pausa %s  •  pausa feita: 4h30 livres", x);
             cor = lv_color_hex(0x2F7D4F);
         } else {
-            fmt_dur(y, sizeof y, alvo - seg);
+            fmt_dur(y, sizeof y, alvo - seg + 59);   // arredonda para cima: 22 min feitos → faltam 8
             if (t->split15)
                 snprintf(b, sizeof b, "Pausa %s  •  faltam %s para os 30 (2.ª parte)", x, y);
             else
