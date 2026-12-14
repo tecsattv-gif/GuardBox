@@ -33,11 +33,21 @@ LV_FONT_DECLARE(gb_font_speed);
 #define COR_AMARELO   lv_color_hex(0xF5C542)
 #define COR_VERMELHO  lv_color_hex(0xE5484D)
 
-// modo noturno: das 20h às 7h (hora local) usa o brilho da noite
+// brilho automático: segue a altura do sol na posição do GPS.
+// Sol acima de +6° = brilho de dia; abaixo de -6° (fim do crepúsculo) = brilho
+// da noite; entre os dois passa aos poucos. Sem posição GPS usa 20h–7h.
 #define NOITE_INICIO 20
 #define NOITE_FIM    7
-static bool s_noite = false;
+#define SOL_DIA_GRAUS    6.0
+#define SOL_NOITE_GRAUS (-6.0)
+static float  s_bri_atual = -1;      // brilho aplicado agora (%), -1 = ainda nenhum
+static float  s_bri_alvo  = 100;     // brilho para onde caminha (%)
+static bool   s_pos_ok = false;      // já houve posição GPS válida
+static double s_pos_lat, s_pos_lon;
+static int64_t s_utc = 0;            // última hora UTC do GPS
+static int    s_hora_local = 12;
 static void aplicar_brilho(void);
+static float brilho_automatico(void);
 static lv_obj_t *escolha(lv_obj_t *c, const char **mapa, int sel, int w, lv_event_cb_t cb);
 
 #define VEL_MAX_ARCO  130
@@ -104,6 +114,39 @@ static bool verao_europeu(const gps_data_t *g)
     return g->month == 3 ? depois : !depois;
 }
 
+// altura do sol em graus (aprox. NOAA, erro < 1°) para lat/lon e hora UTC
+static double sol_altura(double lat, double lon, int64_t utc)
+{
+    const double rad = M_PI / 180.0;
+    double d = (double)utc / 86400.0 - 10957.5;            // dias desde J2000.0
+    double g = fmod(357.529 + 0.98560028 * d, 360.0) * rad; // anomalia média
+    double q = fmod(280.459 + 0.98564736 * d, 360.0);       // longitude média
+    double L = (q + 1.915 * sin(g) + 0.020 * sin(2 * g)) * rad;
+    double e = (23.439 - 0.00000036 * d) * rad;
+    double ra  = atan2(cos(e) * sin(L), cos(L));
+    double dec = asin(sin(e) * sin(L));
+    double gmst = fmod(280.46061837 + 360.98564736629 * d, 360.0) * rad;
+    double ha = gmst + lon * rad - ra;                      // ângulo horário
+    double alt = asin(sin(lat * rad) * sin(dec) + cos(lat * rad) * cos(dec) * cos(ha));
+    return alt / rad;
+}
+
+// brilho (%) que o ecrã deve ter agora
+static float brilho_automatico(void)
+{
+    if (!g_cfg.noite_auto) return g_cfg.brilho;
+    float dia = g_cfg.brilho, noite = g_cfg.brilho_noite;
+    if (s_pos_ok && s_utc > 0) {
+        double a = sol_altura(s_pos_lat, s_pos_lon, s_utc);
+        double t = (a - SOL_NOITE_GRAUS) / (SOL_DIA_GRAUS - SOL_NOITE_GRAUS);
+        if (t < 0) t = 0;
+        if (t > 1) t = 1;
+        return noite + (float)t * (dia - noite);
+    }
+    bool n = s_hora_local >= NOITE_INICIO || s_hora_local < NOITE_FIM;
+    return n ? noite : dia;
+}
+
 static void cor_velocidade(lv_color_t c)
 {
     lv_obj_set_style_text_color(s_vel, c, 0);
@@ -142,11 +185,20 @@ static void atualizar_painel(lv_timer_t *t)
         int h = ((g.hour + desvio[g_cfg.fuso] + verao) % 24 + 24) % 24;
         snprintf(buf, sizeof buf, "%02d:%02u", h, g.min);
         lv_label_set_text(s_hora, buf);
-        bool noite = g_cfg.noite_auto && (h >= NOITE_INICIO || h < NOITE_FIM);
-        if (noite != s_noite) {
-            s_noite = noite;
-            aplicar_brilho();
-        }
+        s_hora_local = h;
+        s_utc = gps_utc(&g);
+    }
+    if (g.valid && !sem_dados && (g.lat != 0 || g.lon != 0)) {
+        s_pos_ok = true;
+        s_pos_lat = g.lat;
+        s_pos_lon = g.lon;
+    }
+    // brilho: caminha devagar para o alvo (~2 % por segundo), sem saltos
+    s_bri_alvo = brilho_automatico();
+    if (s_bri_atual < 0) aplicar_brilho();
+    else if (fabsf(s_bri_alvo - s_bri_atual) >= 0.2f) {
+        s_bri_atual += (s_bri_alvo > s_bri_atual) ? 0.2f : -0.2f;
+        board_p4_set_brightness((uint8_t)lroundf(s_bri_atual * 255 / 100));
     }
 
     if (g.valid && !sem_dados) {
@@ -226,8 +278,10 @@ static char s_rede_escolhida[33];
 
 static void aplicar_brilho(void)
 {
-    int b = s_noite ? g_cfg.brilho_noite : g_cfg.brilho;
-    board_p4_set_brightness((uint8_t)(b * 255 / 100));
+    // aplica já, sem transição (arranque e mudanças nas Configurações)
+    s_bri_alvo = brilho_automatico();
+    s_bri_atual = s_bri_alvo;
+    board_p4_set_brightness((uint8_t)lroundf(s_bri_atual * 255 / 100));
 }
 
 static void atualizar_lim(void)
@@ -281,7 +335,6 @@ static void noite_cb(lv_event_t *e)
     uint16_t id = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
     if (id > 1) return;
     g_cfg.noite_auto = id == 0;
-    if (!g_cfg.noite_auto) s_noite = false;   // volta já ao brilho de dia; ligado, o painel decide no próximo segundo
     aplicar_brilho();
     config_guardar();
 }
@@ -549,7 +602,7 @@ static void criar_config(void)
 
     // 3b) modo noturno
     static const char *nt[] = {"Auto", "Desligado", ""};
-    lv_obj_t *cn = linha(lista, 92, "Modo noturno", "Das 20h às 7h baixa o brilho");
+    lv_obj_t *cn = linha(lista, 92, "Brilho automático", "Segue o pôr e o nascer do sol");
     escolha(cn, nt, g_cfg.noite_auto ? 0 : 1, 300, noite_cb);
 
     lv_obj_t *cb = linha(lista, 80, "Brilho à noite", NULL);
