@@ -926,6 +926,7 @@ static void criar_painel(void)
 static lv_obj_t *s_taco, *s_radar, *s_park_tela;
 static lv_obj_t *s_pn_taco_tit, *s_pn_taco_val, *s_pn_rad_tit, *s_pn_rad_val;
 static lv_obj_t *s_rod, *s_rod_bar, *s_rod_txt;   // rodapé do painel: contagem da pausa (parado)
+static lv_obj_t *s_rod_c9, *s_rod_l9, *s_rod_l11;  // corte das 9 h e etiquetas (descanso diário)
 
 static void fmt_hm(char *b, size_t n, int32_t seg)
 {
@@ -987,14 +988,76 @@ static void criar_rodape_pausa(void)
     lv_obj_set_pos(s_rod_bar, 0, 0);
     lv_obj_set_style_bg_opa(s_rod_bar, LV_OPA_COVER, 0);
     lv_obj_clear_flag(s_rod_bar, LV_OBJ_FLAG_CLICKABLE);
+    // descanso diário (jornada fechada): corte nas 9 h e fim da barra nas 11 h
+    s_rod_c9 = lv_obj_create(s_rod);
+    lv_obj_remove_style_all(s_rod_c9);
+    lv_obj_set_size(s_rod_c9, 3, 36);
+    lv_obj_set_pos(s_rod_c9, 760 * 9 / 11 - 1, 0);
+    lv_obj_set_style_bg_color(s_rod_c9, COR_TEXTO, 0);
+    lv_obj_set_style_bg_opa(s_rod_c9, LV_OPA_80, 0);
+    lv_obj_clear_flag(s_rod_c9, LV_OBJ_FLAG_CLICKABLE);
+    s_rod_l9 = rotulo(s_rod, &gb_font_18, COR_TEXTO, "9h");
+    lv_obj_align(s_rod_l9, LV_ALIGN_LEFT_MID, 760 * 9 / 11 + 6, 0);
+    s_rod_l11 = rotulo(s_rod, &gb_font_18, COR_TEXTO, "11h");
+    lv_obj_align(s_rod_l11, LV_ALIGN_RIGHT_MID, -8, 0);
+    lv_obj_add_flag(s_rod_c9, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_rod_l9, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_rod_l11, LV_OBJ_FLAG_HIDDEN);
     s_rod_txt = rotulo(s_rod, &gb_font_24, COR_TEXTO, "");
     lv_obj_center(s_rod_txt);
     lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
 }
 
+static void rodape_cortes(bool ver)
+{
+    if (ver) {
+        lv_obj_clear_flag(s_rod_c9, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_rod_l9, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_rod_l11, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_align(s_rod_txt, LV_ALIGN_LEFT_MID, 14, 0);   // texto à esquerda, longe do corte
+    } else {
+        lv_obj_add_flag(s_rod_c9, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_rod_l9, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_rod_l11, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_center(s_rod_txt);
+    }
+}
+
+// jornada fechada: barra do descanso diário até às 11 h, com corte nas 9 h (reduzido)
+static void rodape_descanso(const taco_info_t *t)
+{
+    char b[120], x[16], y[16];
+    int32_t seg = (int32_t)(t->agora - t->fim_anterior);
+    if (seg < 0) seg = 0;
+    lv_color_t cor;
+    fmt_hm(x, sizeof x, seg);
+    if (seg >= 11 * 3600) {
+        snprintf(b, sizeof b, "Descanso %s  •  11h feitas", x);
+        cor = lv_color_hex(0x2F7D4F);
+    } else if (seg >= 9 * 3600) {
+        fmt_hora(y, sizeof y, t->fim_anterior + 11 * 3600);
+        snprintf(b, sizeof b, "Descanso %s  •  9h feitas  •  11h às %s", x, y);
+        cor = t->red_disp > 0 ? lv_color_hex(0x2F7D4F) : lv_color_hex(0x2B6CB0);
+    } else {
+        char z[16];
+        fmt_hora(y, sizeof y, t->fim_anterior + 9 * 3600);
+        fmt_hora(z, sizeof z, t->fim_anterior + 11 * 3600);
+        snprintf(b, sizeof b, "Descanso %s  •  9h %s  •  11h %s", x, y, z);
+        cor = lv_color_hex(0x2B6CB0);
+    }
+    int32_t w = (int32_t)((int64_t)seg * 760 / (11 * 3600));
+    if (w > 760) w = 760;
+    lv_obj_set_width(s_rod_bar, w);
+    lv_obj_set_style_bg_color(s_rod_bar, cor, 0);
+    lv_obj_set_style_border_color(s_rod, cor, 0);
+    lv_obj_set_style_border_width(s_rod, 2, 0);
+    lv_label_set_text(s_rod_txt, b);
+}
+
 static void atualizar_rodape_pausa(const taco_info_t *t)
 {
-    bool ver = t->aberta && t->parado && t->tem_hora && t->atividade != TACO_CONDUCAO;
+    bool descanso = !t->aberta && t->tem_hora && t->fim_anterior > 0;
+    bool ver = descanso || (t->aberta && t->parado && t->tem_hora && t->atividade != TACO_CONDUCAO);
     if (!ver) {
         if (!lv_obj_has_flag(s_rod, LV_OBJ_FLAG_HIDDEN)) {
             lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
@@ -1004,6 +1067,8 @@ static void atualizar_rodape_pausa(const taco_info_t *t)
     }
     lv_obj_clear_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);   // parado: o "km/h" dá lugar ao rodapé
+    rodape_cortes(descanso);
+    if (descanso) { rodape_descanso(t); return; }
     char b[120], x[16], y[16];
     int32_t seg = t->seg_atual < 0 ? 0 : t->seg_atual;
     int32_t w = 760;
