@@ -1641,10 +1641,11 @@ static void criar_taco(void)
 
     // amplitude
     c = cartao_l(l, 100, "Amplitude da jornada");
+    lv_obj_set_height(c, LV_SIZE_CONTENT);   // o texto pode ocupar 2 linhas: o cartão cresce
     s_tg_amp = rotulo(c, &gb_font_24, COR_TEXTO, "–");
     lv_obj_set_width(s_tg_amp, 730);
     lv_label_set_long_mode(s_tg_amp, LV_LABEL_LONG_WRAP);
-    lv_obj_align(s_tg_amp, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_set_pos(s_tg_amp, 0, 30);   // por baixo do título, nunca por cima
 
     // semana
     c = cartao_l(l, 130, "Semana (máx. 56 h)  •  duas semanas (máx. 90 h)");
