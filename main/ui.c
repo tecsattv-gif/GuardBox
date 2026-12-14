@@ -92,6 +92,18 @@ static lv_obj_t *tela_nova(void)
 
 // ---------------------------------------------------------------- painel
 static lv_obj_t *s_painel;
+// pausa no velocímetro: parado em pausa, o arco conta a pausa (preenchido pelo rodapé)
+static bool s_pz_ativo, s_pz_feita;
+static int32_t s_pz_seg, s_pz_alvo = 45 * 60;
+static lv_obj_t *s_pz_tit, *s_pz_sub;
+// descanso diário no velocímetro (jornada fechada e parado): arco até 11 h, corte nas 9 h
+static bool s_ds_ativo, s_ds_red;
+static int32_t s_ds_seg;
+static int64_t s_ds_fim;
+static int s_circ_modo = 0;                  // 0 velocidade, 1 pausa, 2 descanso
+static lv_obj_t *s_ds_c9, *s_ds_l9, *s_ds_l11;
+static void fmt_hora(char *b, size_t n, int64_t utc);
+LV_FONT_DECLARE(gb_font_tempo);
 static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt, *s_net, *s_bt;
 static lv_obj_t *s_estado, *s_hdop, *s_pos, *s_aviso, *s_aviso_txt, *s_aviso_num;
 static lv_obj_t *s_lim_valor;
@@ -239,13 +251,68 @@ static void atualizar_painel(lv_timer_t *t)
     // velocidade
     int v = (g.valid && !sem_dados) ? (int)lroundf(g.speed_kmh) : 0;
     if (v < 2) v = 0;   // parado: ignora o "ruído" do GPS
-    if (g.valid && !sem_dados) {
+    bool pz = s_pz_ativo && v == 0;
+    bool ds = !pz && s_ds_ativo && v == 0;
+    int modo = pz ? 1 : ds ? 2 : 0;
+    if (modo != s_circ_modo) {
+        s_circ_modo = modo;
+        lv_arc_set_range(s_arco, 0, modo ? 1000 : VEL_MAX_ARCO);
+        lv_obj_set_style_text_font(s_vel, modo == 2 ? &gb_font_tempo : &gb_font_speed, 0);
+        lv_obj_align_to(s_vel, s_arco, LV_ALIGN_CENTER, 0, modo == 2 ? -4 : -12);
+        lv_obj_t *circ[] = { s_pz_tit, s_pz_sub };
+        for (int i = 0; i < 2; i++) {
+            if (modo) lv_obj_clear_flag(circ[i], LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(circ[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_obj_t *cortes[] = { s_ds_c9, s_ds_l9, s_ds_l11 };
+        for (int i = 0; i < 3; i++) {
+            if (modo == 2) lv_obj_clear_flag(cortes[i], LV_OBJ_FLAG_HIDDEN);
+            else lv_obj_add_flag(cortes[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_label_set_text(s_pz_tit, modo == 2 ? "DESCANSO" : "PAUSA");
+        // com a jornada fechada parado, o "km/h" sai (o descanso ocupa o círculo)
+        // (com o rodapé visível ele volta a escondê-lo na atualização seguinte)
+        if (modo == 2) lv_obj_add_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_clear_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_color_t cor_pz = s_pz_feita ? COR_DESTAQUE : lv_color_hex(0x4FA3F7);
+    if (ds) {
+        int32_t seg = s_ds_seg < 0 ? 0 : s_ds_seg;
+        cor_pz = seg >= 11 * 3600 || (seg >= 9 * 3600 && s_ds_red) ? COR_DESTAQUE : lv_color_hex(0x4FA3F7);
+        snprintf(buf, sizeof buf, "%ld:%02ld", (long)(seg / 3600), (long)((seg % 3600) / 60));
+        lv_label_set_text(s_vel, buf);
+        int32_t x = (int32_t)((int64_t)seg * 1000 / (11 * 3600));
+        lv_arc_set_value(s_arco, x > 1000 ? 1000 : x);
+        char h9[8], h11[8];
+        fmt_hora(h9, sizeof h9, s_ds_fim + 9 * 3600);
+        fmt_hora(h11, sizeof h11, s_ds_fim + 11 * 3600);
+        if (seg >= 11 * 3600) snprintf(buf, sizeof buf, "11h feitas");
+        else if (seg >= 9 * 3600) snprintf(buf, sizeof buf, "9h feitas • 11h %s", h11);
+        else snprintf(buf, sizeof buf, "9h %s • 11h %s", h9, h11);
+        lv_label_set_text(s_pz_sub, buf);
+        lv_obj_set_style_text_color(s_pz_tit, cor_pz, 0);
+    } else if (pz) {
+        // número grande = minutos de pausa; o arco enche até aos 45 (ou 30)
+        int32_t seg = s_pz_seg < 0 ? 0 : s_pz_seg;
+        snprintf(buf, sizeof buf, "%ld", (long)(seg / 60));
+        lv_label_set_text(s_vel, buf);
+        int32_t x = s_pz_feita ? 1000 : (int32_t)((int64_t)seg * 1000 / s_pz_alvo);
+        lv_arc_set_value(s_arco, x > 1000 ? 1000 : x);
+        if (s_pz_feita) lv_label_set_text(s_pz_sub, "pausa feita");
+        else {
+            int32_t f = (s_pz_alvo - seg + 59) / 60;   // arredonda para cima, como o rodapé
+            snprintf(buf, sizeof buf, "faltam %ld min", (long)(f < 1 ? 1 : f));
+            lv_label_set_text(s_pz_sub, buf);
+        }
+        lv_obj_set_style_text_color(s_pz_tit, cor_pz, 0);
+    } else if (g.valid && !sem_dados) {
         snprintf(buf, sizeof buf, "%d", v);
         lv_label_set_text(s_vel, buf);
+        lv_arc_set_value(s_arco, v > VEL_MAX_ARCO ? VEL_MAX_ARCO : v);
     } else {
         lv_label_set_text(s_vel, "--");
+        lv_arc_set_value(s_arco, 0);
     }
-    lv_arc_set_value(s_arco, v > VEL_MAX_ARCO ? VEL_MAX_ARCO : v);
 
     // aviso de velocidade excedida: contagem acima do limite, com som
     static int s_ult_som = 99999;
@@ -285,7 +352,7 @@ static void atualizar_painel(lv_timer_t *t)
     } else {
         s_acima_desde = 0;
         lv_obj_add_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
-        cor_velocidade(v >= g_cfg.limite_kmh - 3 ? COR_AMARELO : COR_DESTAQUE);
+        cor_velocidade(modo ? cor_pz : v >= g_cfg.limite_kmh - 3 ? COR_AMARELO : COR_DESTAQUE);
     }
 }
 
@@ -876,6 +943,33 @@ static void criar_painel(void)
     lv_obj_align_to(s_vel, s_arco, LV_ALIGN_CENTER, 0, -12);
     s_kmh = rotulo(s_painel, &gb_font_24, COR_FRACO, "km/h");
     lv_obj_align_to(s_kmh, s_arco, LV_ALIGN_BOTTOM_MID, 0, -46);
+    // pausa no velocímetro: "PAUSA" por cima do número e "faltam X min" por baixo
+    s_pz_tit = rotulo(s_painel, &gb_font_24, lv_color_hex(0x4FA3F7), "PAUSA");
+    lv_obj_set_width(s_pz_tit, 260);
+    lv_obj_set_style_text_align(s_pz_tit, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align_to(s_pz_tit, s_arco, LV_ALIGN_CENTER, 0, -112);
+    s_pz_sub = rotulo(s_painel, &gb_font_24, COR_TEXTO, "");
+    lv_obj_set_width(s_pz_sub, 290);
+    lv_obj_set_style_text_align(s_pz_sub, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align_to(s_pz_sub, s_arco, LV_ALIGN_CENTER, 0, 96);
+    lv_obj_add_flag(s_pz_tit, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_pz_sub, LV_OBJ_FLAG_HIDDEN);
+    // descanso: corte branco nas 9 h (9/11 dos 270° do arco, ~356°) e etiquetas 9h / 11h
+    s_ds_c9 = lv_obj_create(s_painel);
+    lv_obj_remove_style_all(s_ds_c9);
+    lv_obj_set_size(s_ds_c9, 42, 5);
+    lv_obj_set_style_bg_color(s_ds_c9, COR_TEXTO, 0);
+    lv_obj_set_style_bg_opa(s_ds_c9, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_ds_c9, 2, 0);
+    lv_obj_clear_flag(s_ds_c9, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align_to(s_ds_c9, s_arco, LV_ALIGN_CENTER, 187, -13);
+    s_ds_l9 = rotulo(s_painel, &gb_font_18, COR_TEXTO, "9h");
+    lv_obj_align_to(s_ds_l9, s_arco, LV_ALIGN_CENTER, 226, -16);
+    s_ds_l11 = rotulo(s_painel, &gb_font_18, COR_TEXTO, "11h");
+    lv_obj_align_to(s_ds_l11, s_arco, LV_ALIGN_CENTER, 160, 160);
+    lv_obj_add_flag(s_ds_c9, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_ds_l9, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_ds_l11, LV_OBJ_FLAG_HIDDEN);
 
     // coluna da direita
     lv_obj_t *col = lv_obj_create(s_painel);
@@ -926,7 +1020,6 @@ static void criar_painel(void)
 static lv_obj_t *s_taco, *s_radar, *s_park_tela;
 static lv_obj_t *s_pn_taco_tit, *s_pn_taco_val, *s_pn_rad_tit, *s_pn_rad_val;
 static lv_obj_t *s_rod, *s_rod_bar, *s_rod_txt;   // rodapé do painel: contagem da pausa (parado)
-static lv_obj_t *s_rod_c9, *s_rod_l9, *s_rod_l11;  // corte das 9 h e etiquetas (descanso diário)
 
 static void fmt_hm(char *b, size_t n, int32_t seg)
 {
@@ -988,76 +1081,28 @@ static void criar_rodape_pausa(void)
     lv_obj_set_pos(s_rod_bar, 0, 0);
     lv_obj_set_style_bg_opa(s_rod_bar, LV_OPA_COVER, 0);
     lv_obj_clear_flag(s_rod_bar, LV_OBJ_FLAG_CLICKABLE);
-    // descanso diário (jornada fechada): corte nas 9 h e fim da barra nas 11 h
-    s_rod_c9 = lv_obj_create(s_rod);
-    lv_obj_remove_style_all(s_rod_c9);
-    lv_obj_set_size(s_rod_c9, 3, 36);
-    lv_obj_set_pos(s_rod_c9, 760 * 9 / 11 - 1, 0);
-    lv_obj_set_style_bg_color(s_rod_c9, COR_TEXTO, 0);
-    lv_obj_set_style_bg_opa(s_rod_c9, LV_OPA_80, 0);
-    lv_obj_clear_flag(s_rod_c9, LV_OBJ_FLAG_CLICKABLE);
-    s_rod_l9 = rotulo(s_rod, &gb_font_18, COR_TEXTO, "9h");
-    lv_obj_align(s_rod_l9, LV_ALIGN_LEFT_MID, 760 * 9 / 11 + 6, 0);
-    s_rod_l11 = rotulo(s_rod, &gb_font_18, COR_TEXTO, "11h");
-    lv_obj_align(s_rod_l11, LV_ALIGN_RIGHT_MID, -8, 0);
-    lv_obj_add_flag(s_rod_c9, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(s_rod_l9, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(s_rod_l11, LV_OBJ_FLAG_HIDDEN);
     s_rod_txt = rotulo(s_rod, &gb_font_24, COR_TEXTO, "");
     lv_obj_center(s_rod_txt);
     lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
 }
 
-static void rodape_cortes(bool ver)
-{
-    if (ver) {
-        lv_obj_clear_flag(s_rod_c9, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(s_rod_l9, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(s_rod_l11, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_align(s_rod_txt, LV_ALIGN_LEFT_MID, 14, 0);   // texto à esquerda, longe do corte
-    } else {
-        lv_obj_add_flag(s_rod_c9, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_rod_l9, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_rod_l11, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_center(s_rod_txt);
-    }
-}
-
-// jornada fechada: barra do descanso diário até às 11 h, com corte nas 9 h (reduzido)
-static void rodape_descanso(const taco_info_t *t)
-{
-    char b[120], x[16], y[16];
-    int32_t seg = (int32_t)(t->agora - t->fim_anterior);
-    if (seg < 0) seg = 0;
-    lv_color_t cor;
-    fmt_hm(x, sizeof x, seg);
-    if (seg >= 11 * 3600) {
-        snprintf(b, sizeof b, "Descanso %s  •  11h feitas", x);
-        cor = lv_color_hex(0x2F7D4F);
-    } else if (seg >= 9 * 3600) {
-        fmt_hora(y, sizeof y, t->fim_anterior + 11 * 3600);
-        snprintf(b, sizeof b, "Descanso %s  •  9h feitas  •  11h às %s", x, y);
-        cor = t->red_disp > 0 ? lv_color_hex(0x2F7D4F) : lv_color_hex(0x2B6CB0);
-    } else {
-        char z[16];
-        fmt_hora(y, sizeof y, t->fim_anterior + 9 * 3600);
-        fmt_hora(z, sizeof z, t->fim_anterior + 11 * 3600);
-        snprintf(b, sizeof b, "Descanso %s  •  9h %s  •  11h %s", x, y, z);
-        cor = lv_color_hex(0x2B6CB0);
-    }
-    int32_t w = (int32_t)((int64_t)seg * 760 / (11 * 3600));
-    if (w > 760) w = 760;
-    lv_obj_set_width(s_rod_bar, w);
-    lv_obj_set_style_bg_color(s_rod_bar, cor, 0);
-    lv_obj_set_style_border_color(s_rod, cor, 0);
-    lv_obj_set_style_border_width(s_rod, 2, 0);
-    lv_label_set_text(s_rod_txt, b);
-}
-
 static void atualizar_rodape_pausa(const taco_info_t *t)
 {
-    bool descanso = !t->aberta && t->tem_hora && t->fim_anterior > 0;
-    bool ver = descanso || (t->aberta && t->parado && t->tem_hora && t->atividade != TACO_CONDUCAO);
+    // jornada fechada: o descanso diário vai para o círculo do velocímetro (sem rodapé)
+    s_ds_ativo = !t->aberta && t->tem_hora && t->fim_anterior > 0;
+    if (s_ds_ativo) {
+        s_ds_seg = (int32_t)(t->agora - t->fim_anterior);
+        s_ds_fim = t->fim_anterior;
+        s_ds_red = t->red_disp > 0;
+    }
+    // a pausa e o descanso vão para o círculo; o rodapé fica só para martelo / carga
+    bool ver = t->aberta && t->parado && t->tem_hora && (t->atividade == TACO_MARTELO || t->atividade == TACO_CARGA);
+    s_pz_ativo = t->aberta && t->parado && t->tem_hora && t->atividade == TACO_PAUSA;
+    if (s_pz_ativo) {
+        s_pz_seg = t->seg_atual;
+        s_pz_alvo = t->split15 ? 30 * 60 : 45 * 60;
+        s_pz_feita = t->cond_cont == 0 || t->seg_atual >= 45 * 60;
+    }
     if (!ver) {
         if (!lv_obj_has_flag(s_rod, LV_OBJ_FLAG_HIDDEN)) {
             lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
@@ -1067,8 +1112,6 @@ static void atualizar_rodape_pausa(const taco_info_t *t)
     }
     lv_obj_clear_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);   // parado: o "km/h" dá lugar ao rodapé
-    rodape_cortes(descanso);
-    if (descanso) { rodape_descanso(t); return; }
     char b[120], x[16], y[16];
     int32_t seg = t->seg_atual < 0 ? 0 : t->seg_atual;
     int32_t w = 760;
