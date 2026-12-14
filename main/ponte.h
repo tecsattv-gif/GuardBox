@@ -67,3 +67,5 @@ int  ponte_tacho_atividade(void);
 // Pede à ponte, uns segundos depois de arrancar, que se atualize para <tag>
 // (ex.: "v0.8.3"). Enquanto ela se atualiza, os pedidos à internet esperam.
 void ponte_auto_atualizar(const char *tag);
+// 0.8.8: os dados do tacógrafo estão a chegar pelo Wi-Fi da própria placa (sem a ponte)
+bool ponte_tacho_pela_placa(void);

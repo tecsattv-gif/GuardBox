@@ -178,7 +178,7 @@ static void atualizar_painel(lv_timer_t *t)
         ponte_info_t pi;
         ponte_info(&pi);
         int b = 0;
-        if (pi.presente && ponte_tacho_atividade() >= 0) b = 2;
+        if (ponte_tacho_atividade() >= 0) b = 2;
         else if (pi.presente && (!strcmp(pi.estado, "LIGANDO") || !strcmp(pi.estado, "PIN") ||
                                  !strcmp(pi.estado, "LIGADO"))) b = 1;
         if (s_bt && b != s_bt_ant) {
@@ -1174,6 +1174,20 @@ static void atualizar_ponte_tela(const ponte_info_t *p)
         {"SEMALVO", "Tacógrafo não encontrado"}, {"ERRO", "Sem ligação ao tacógrafo"},
     };
     char b[420];
+    if (!p->presente && ponte_tacho_pela_placa()) {
+        // sem a ponte, mas a receber do telefone pelo Wi-Fi da placa
+        char c1[12], c2[12], c3[12], c4[12];
+        tacho_hm(c1, sizeof c1, 0xF923);
+        tacho_hm(c2, sizeof c2, 0xF925);
+        tacho_hm(c3, sizeof c3, 0xF99A);
+        tacho_hm(c4, sizeof c4, 0xF99B);
+        lv_label_set_text(s_tg_bt, "Tacógrafo pelo telefone");
+        lv_obj_set_style_text_color(s_tg_bt, COR_DESTAQUE, 0);
+        snprintf(b, sizeof b, "Tacógrafo: %s  •  contínua %s  •  pausa %s\nDia %s  •  Semana %s\nPelo Wi-Fi da placa (app TacoGuard do telefone)",
+                 tacho_ativ_txt(ponte_tacho_atividade()), c1, c2, c3, c4);
+        lv_label_set_text(s_tg_bt_sub, b);
+        return;
+    }
     if (!p->presente) {
         lv_label_set_text(s_tg_bt, "Ponte não responde");
         lv_obj_set_style_text_color(s_tg_bt, COR_FRACO, 0);

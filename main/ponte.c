@@ -20,6 +20,9 @@
 #include "sdkconfig.h"
 #include "ponte.h"
 #include "sdcard.h"
+#include "esp_http_client.h"
+#include "esp_netif.h"
+#include "wifi.h"
 
 #define TAG          "ponte"
 #define PONTE_UART   CONFIG_GUARDBOX_PONTE_UART_NUM
@@ -311,6 +314,65 @@ static void tarefa(void *arg)
     }
 }
 
+// ------------------------------------------------------------------ 0.8.8: dados do tacógrafo pelo Wi-Fi da própria placa
+// Se o Wi-Fi da placa (ESP32-C6) estiver ligado ao hotspot, a placa pede ela
+// mesma os dados à app TacoGuard do telefone, sem precisar da ponte.
+
+static char s_tp_buf[3072];
+static int s_tp_n;
+static volatile int64_t s_tp_ult = 0;   // última vez que a app respondeu com dados
+
+static esp_err_t tp_evento(esp_http_client_event_t *ev)
+{
+    if (ev->event_id == HTTP_EVENT_ON_DATA && ev->data_len > 0) {
+        int k = ev->data_len;
+        if (s_tp_n + k > (int)sizeof s_tp_buf - 1) k = (int)sizeof s_tp_buf - 1 - s_tp_n;
+        if (k > 0) { memcpy(s_tp_buf + s_tp_n, ev->data, k); s_tp_n += k; }
+    }
+    return ESP_OK;
+}
+
+static void tarefa_tel_propria(void *arg)
+{
+    (void)arg;
+    while (true) {
+        vTaskDelay(pdMS_TO_TICKS(2000));
+        if (!wifi_proprio_ligado()) continue;
+        esp_netif_t *nif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+        esp_netif_ip_info_t ip;
+        if (!nif || esp_netif_get_ip_info(nif, &ip) != ESP_OK || ip.gw.addr == 0) continue;
+        char url[48];
+        snprintf(url, sizeof url, "http://" IPSTR ":47800/", IP2STR(&ip.gw));
+        esp_http_client_config_t cfg = {.url = url, .timeout_ms = 1500, .event_handler = tp_evento};
+        s_tp_n = 0;
+        esp_http_client_handle_t c = esp_http_client_init(&cfg);
+        if (!c) continue;
+        int st = esp_http_client_perform(c) == ESP_OK ? esp_http_client_get_status_code(c) : -1;
+        esp_http_client_cleanup(c);
+        if (st != 200) continue;
+        s_tp_buf[s_tp_n] = 0;
+        int n = 0;
+        xSemaphoreTake(s_mx, portMAX_DELAY);
+        for (char *l = strtok(s_tp_buf, "\n"); l; l = strtok(NULL, "\n")) {
+            size_t len = strlen(l);
+            if (len && l[len - 1] == '\r') l[--len] = 0;
+            if (strncmp(l, "TD,", 3) != 0) continue;
+            char *a = strchr(l + 3, ','), *b = a ? strchr(a + 1, ',') : NULL;
+            if (!a) continue;
+            if (b) *b = 0;
+            guardar_td(l + 3);
+            n++;
+        }
+        xSemaphoreGive(s_mx);
+        if (n) s_tp_ult = esp_timer_get_time();
+    }
+}
+
+bool ponte_tacho_pela_placa(void)
+{
+    return s_tp_ult && esp_timer_get_time() - s_tp_ult < 10000000;
+}
+
 void ponte_iniciar(void)
 {
     s_mx = xSemaphoreCreateMutex();
@@ -336,6 +398,7 @@ void ponte_iniciar(void)
     gpio_pullup_en(PONTE_RX);
     s_iniciada = true;
     xTaskCreate(tarefa, "ponte", 6144, NULL, 7, NULL);
+    xTaskCreate(tarefa_tel_propria, "tel", 6144, NULL, 5, NULL);
     ESP_LOGI(TAG, "à escuta da ponte (TX GPIO%d, RX GPIO%d, %d baud)", PONTE_TX, PONTE_RX, PONTE_BAUD);
 }
 
