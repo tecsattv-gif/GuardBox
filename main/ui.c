@@ -812,6 +812,9 @@ static void atualizar_estados(lv_timer_t *t)
     if (o != OTA_DISPONIVEL && o != OTA_A_DESCARREGAR) s_ota_mostrado = false;
 }
 
+static void criar_rodape_pausa(void);
+static void fmt_dur(char *b, size_t n, int32_t seg);
+
 static void criar_painel(void)
 {
     s_painel = tela_nova();
@@ -900,6 +903,7 @@ static void criar_painel(void)
     lv_obj_align(s_estado, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     criar_cartoes_painel(col);
+    criar_rodape_pausa();
 
     // faixa de aviso (escondida até passar do limite)
     s_aviso = lv_obj_create(s_painel);
@@ -921,6 +925,7 @@ static void criar_painel(void)
 // ================================================================ TacoGuard, SpeedGuard e avisos
 static lv_obj_t *s_taco, *s_radar, *s_park_tela;
 static lv_obj_t *s_pn_taco_tit, *s_pn_taco_val, *s_pn_rad_tit, *s_pn_rad_val;
+static lv_obj_t *s_rod, *s_rod_bar, *s_rod_txt;   // rodapé do painel: contagem da pausa (parado)
 
 static void fmt_hm(char *b, size_t n, int32_t seg)
 {
@@ -960,6 +965,79 @@ static lv_color_t ativ_cor(taco_ativ_t a)
 static void abrir_taco(lv_event_t *e)  { (void)e; ir_para(s_taco, true); }
 static void abrir_radar(lv_event_t *e) { (void)e; ir_para(s_radar, true); }
 static void voltar_radar(lv_event_t *e) { (void)e; ir_para(s_radar, false); }
+
+// rodapé do painel: só com o camião parado (pausa, martelo ou carga), conta os minutos
+// parado; na pausa a barra enche até aos 45 min (ou 30 na 2.ª parte da pausa repartida)
+static void criar_rodape_pausa(void)
+{
+    s_rod = lv_obj_create(s_painel);
+    lv_obj_remove_style_all(s_rod);
+    lv_obj_set_size(s_rod, 760, 36);
+    lv_obj_align(s_rod, LV_ALIGN_TOP_LEFT, 20, 428);
+    lv_obj_set_style_bg_color(s_rod, COR_CARTAO, 0);
+    lv_obj_set_style_bg_opa(s_rod, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_rod, 10, 0);
+    lv_obj_set_style_clip_corner(s_rod, true, 0);
+    lv_obj_clear_flag(s_rod, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_rod, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_rod, abrir_taco, LV_EVENT_CLICKED, NULL);
+    s_rod_bar = lv_obj_create(s_rod);
+    lv_obj_remove_style_all(s_rod_bar);
+    lv_obj_set_size(s_rod_bar, 0, 36);
+    lv_obj_set_pos(s_rod_bar, 0, 0);
+    lv_obj_set_style_bg_opa(s_rod_bar, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(s_rod_bar, LV_OBJ_FLAG_CLICKABLE);
+    s_rod_txt = rotulo(s_rod, &gb_font_24, COR_TEXTO, "");
+    lv_obj_center(s_rod_txt);
+    lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void atualizar_rodape_pausa(const taco_info_t *t)
+{
+    bool ver = t->aberta && t->parado && t->tem_hora && t->atividade != TACO_CONDUCAO;
+    if (!ver) {
+        if (!lv_obj_has_flag(s_rod, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_clear_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
+    lv_obj_clear_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);   // parado: o "km/h" dá lugar ao rodapé
+    char b[120], x[16], y[16];
+    int32_t seg = t->seg_atual < 0 ? 0 : t->seg_atual;
+    int32_t w = 760;
+    lv_color_t cor;
+    if (t->atividade == TACO_PAUSA) {
+        int32_t alvo = t->split15 ? 30 * 60 : 45 * 60;
+        fmt_dur(x, sizeof x, seg);
+        if (t->cond_cont == 0 || seg >= 45 * 60) {
+            snprintf(b, sizeof b, "Pausa %s  •  pausa feita: 4h30 livres", x);
+            cor = lv_color_hex(0x2F7D4F);
+        } else {
+            fmt_dur(y, sizeof y, alvo - seg);
+            if (t->split15)
+                snprintf(b, sizeof b, "Pausa %s  •  faltam %s para os 30 (2.ª parte)", x, y);
+            else
+                snprintf(b, sizeof b, "Pausa %s  •  faltam %s para os 45", x, y);
+            w = (int32_t)((int64_t)seg * 760 / alvo);
+            cor = lv_color_hex(0x2B6CB0);
+        }
+    } else {
+        fmt_dur(x, sizeof x, seg);
+        snprintf(b, sizeof b, "Parado há %s  •  %s (não conta como pausa)",
+                 x, t->atividade == TACO_CARGA ? "carga" : "martelo");
+        w = 0;
+        cor = COR_AMARELO;
+    }
+    if (w < 0) w = 0;
+    if (w > 760) w = 760;
+    lv_obj_set_width(s_rod_bar, w);
+    lv_obj_set_style_bg_color(s_rod_bar, cor, 0);
+    lv_obj_set_style_border_color(s_rod, cor, 0);
+    lv_obj_set_style_border_width(s_rod, 2, 0);
+    lv_label_set_text(s_rod_txt, b);
+}
 
 // cartões do painel (coluna da direita, por baixo do GPS): TacoGuard e SpeedGuard
 static void criar_cartoes_painel(lv_obj_t *col)
@@ -2235,6 +2313,7 @@ static void atualizar_extra(lv_timer_t *tm)
         }
     }
     if (ativa == s_taco) atualizar_taco_tela(&t);
+    atualizar_rodape_pausa(&t);
 
     // ponte Bluetooth: estado no TacoGuard e PIN pedido pelo tacógrafo
     {
