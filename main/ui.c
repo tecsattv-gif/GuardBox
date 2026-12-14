@@ -104,6 +104,7 @@ static int s_circ_modo = 0;                  // 0 velocidade, 1 pausa, 2 descans
 static lv_obj_t *s_ds_c9, *s_ds_l9, *s_ds_l11;
 static void fmt_hora(char *b, size_t n, int64_t utc);
 LV_FONT_DECLARE(gb_font_tempo);
+static lv_obj_t *s_data;
 static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt, *s_net, *s_bt;
 static lv_obj_t *s_estado, *s_hdop, *s_pos, *s_aviso, *s_aviso_txt, *s_aviso_num;
 static lv_obj_t *s_lim_valor;
@@ -229,6 +230,16 @@ static void atualizar_painel(lv_timer_t *t)
         lv_label_set_text(s_hora, buf);
         s_hora_local = h;
         s_utc = gps_utc(&g);
+        // data local (dd/mm/aa) ao lado do relógio
+        int64_t dias = config_hora_local(s_utc);
+        dias = (dias >= 0 ? dias : dias - 86399) / 86400;
+        int64_t z = dias + 719468, era = (z >= 0 ? z : z - 146096) / 146097;
+        int64_t doe = z - era * 146097, yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+        int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+        int dia = (int)(doy - (153 * mp + 2) / 5 + 1), mes = (int)(mp < 10 ? mp + 3 : mp - 9);
+        int ano = (int)(yoe + era * 400 + (mes <= 2));
+        snprintf(buf, sizeof buf, "%02d/%02d/%02d", dia, mes, ano % 100);
+        lv_label_set_text(s_data, buf);
     }
     if (g.valid && !sem_dados && (g.lat != 0 || g.lon != 0)) {
         s_pos_ok = true;
@@ -891,6 +902,8 @@ static void criar_painel(void)
     lv_obj_align(nome, LV_ALIGN_TOP_LEFT, 22, 14);
     s_hora = rotulo(s_painel, &gb_font_34, COR_TEXTO, "--:--");
     lv_obj_align(s_hora, LV_ALIGN_TOP_MID, -110, 8);
+    s_data = rotulo(s_painel, &gb_font_24, COR_FRACO, "");
+    lv_obj_align(s_data, LV_ALIGN_TOP_LEFT, 356, 19);   // à direita do relógio
     // internet: verde = ligado, amarelo = a ligar, cinzento apagado = sem internet
     s_net = rotulo(s_painel, &lv_font_montserrat_20, COR_FRACO, LV_SYMBOL_WIFI);
     lv_obj_align(s_net, LV_ALIGN_TOP_RIGHT, -140, 18);
