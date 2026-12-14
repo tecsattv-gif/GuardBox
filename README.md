@@ -139,6 +139,7 @@ Tela deitada (800×480):
 - **v0.8.4** – **ponte 0.3.1: a ligação ao tacógrafo já não fica presa.**
   - Na 0.3.0, depois de uma primeira falha, um sinal antigo fazia a operação seguinte parecer falhar logo; a ponte desligava-se a si própria sem parar ("ligação fechada (534)"). Corrigido: o sinal é limpo antes de cada operação.
   - Como a app do telemóvel, a ponte primeiro abre os canais e só pede o emparelhamento (código + OK no tacógrafo) se o tacógrafo o exigir; espera até 90 s pela confirmação.
+  - **Ícone do tacógrafo** na barra de cima, à esquerda do ícone de internet: **verde** = ligado e a receber dados do tacógrafo, **amarelo** = a ligar/emparelhar, escondido = sem ligação.
   - Se a ligação cair, o cartão mostra **em que passo** caiu (ex.: "caiu (534): ligar avisos falhou (…)"), para se perceber o problema.
 - **v0.8.3** – **tacógrafo por Bluetooth de baixo consumo (ponte 0.3.0).**
   - O DTCO 4.1 só tem BLE: a ponte passou a falar BLE (NimBLE) e pede os dados como a app TacoGuard do telemóvel (ver "Ponte para o tacógrafo"). Emparelha uma vez por comparação de código (OK no tacógrafo).

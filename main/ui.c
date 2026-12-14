@@ -92,7 +92,7 @@ static lv_obj_t *tela_nova(void)
 
 // ---------------------------------------------------------------- painel
 static lv_obj_t *s_painel;
-static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt, *s_net;
+static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt, *s_net, *s_bt;
 static lv_obj_t *s_estado, *s_hdop, *s_pos, *s_aviso, *s_aviso_txt, *s_aviso_num;
 static lv_obj_t *s_lim_valor;
 static int64_t   s_acima_desde = 0;   // quando passou do limite (us), 0 = não está acima
@@ -172,6 +172,22 @@ static void atualizar_painel(lv_timer_t *t)
             s_net_ant = e;
             lv_obj_set_style_text_color(s_net, e == 2 ? COR_DESTAQUE : e == 1 ? COR_AMARELO : COR_FRACO, 0);
             lv_obj_set_style_opa(s_net, e == 0 ? LV_OPA_40 : LV_OPA_COVER, 0);
+        }
+        // ícone do tacógrafo
+        static int s_bt_ant = -1;
+        ponte_info_t pi;
+        ponte_info(&pi);
+        int b = 0;
+        if (pi.presente && ponte_tacho_atividade() >= 0) b = 2;
+        else if (pi.presente && (!strcmp(pi.estado, "LIGANDO") || !strcmp(pi.estado, "PIN") ||
+                                 !strcmp(pi.estado, "LIGADO"))) b = 1;
+        if (s_bt && b != s_bt_ant) {
+            s_bt_ant = b;
+            if (b == 0) lv_obj_add_flag(s_bt, LV_OBJ_FLAG_HIDDEN);
+            else {
+                lv_obj_clear_flag(s_bt, LV_OBJ_FLAG_HIDDEN);
+                lv_obj_set_style_text_color(s_bt, b == 2 ? COR_DESTAQUE : COR_AMARELO, 0);
+            }
         }
     }
 
@@ -809,6 +825,10 @@ static void criar_painel(void)
     s_net = rotulo(s_painel, &lv_font_montserrat_20, COR_FRACO, LV_SYMBOL_WIFI);
     lv_obj_align(s_net, LV_ALIGN_TOP_RIGHT, -140, 18);
     lv_obj_set_style_opa(s_net, LV_OPA_40, 0);
+    // tacógrafo pela ponte: verde = a receber dados, amarelo = a ligar, escondido = sem ligação
+    s_bt = rotulo(s_painel, &lv_font_montserrat_20, COR_FRACO, LV_SYMBOL_BLUETOOTH);
+    lv_obj_align(s_bt, LV_ALIGN_TOP_RIGHT, -172, 18);
+    lv_obj_add_flag(s_bt, LV_OBJ_FLAG_HIDDEN);
     lv_obj_t *ico = rotulo(s_painel, &lv_font_montserrat_20, COR_DESTAQUE, LV_SYMBOL_GPS);
     lv_obj_align(ico, LV_ALIGN_TOP_RIGHT, -96, 18);
     s_sats = rotulo(s_painel, &gb_font_24, COR_TEXTO, "–");
