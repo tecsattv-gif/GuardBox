@@ -100,7 +100,10 @@ static lv_obj_t *s_pz_tit, *s_pz_sub;
 static bool s_ds_ativo, s_ds_red;
 static int32_t s_ds_seg;
 static int64_t s_ds_fim;
-static int s_circ_modo = 0;                  // 0 velocidade, 1 pausa, 2 descanso
+// carga / descarga no velocímetro: tempo em h:mm, o arco dá uma volta por hora
+static bool s_cg_ativo;
+static int32_t s_cg_seg;
+static int s_circ_modo = 0;                  // 0 velocidade, 1 pausa, 2 descanso, 3 carga
 static lv_obj_t *s_ds_c9, *s_ds_l9, *s_ds_l11;
 static void fmt_hora(char *b, size_t n, int64_t utc);
 LV_FONT_DECLARE(gb_font_tempo);
@@ -264,15 +267,16 @@ static void atualizar_painel(lv_timer_t *t)
     if (v < 2) v = 0;   // parado: ignora o "ruído" do GPS
     bool pz = s_pz_ativo && v == 0;
     bool ds = !pz && s_ds_ativo && v == 0;
-    int modo = pz ? 1 : ds ? 2 : 0;
+    bool cg = !pz && !ds && s_cg_ativo && v == 0;
+    int modo = pz ? 1 : ds ? 2 : cg ? 3 : 0;
     if (modo != s_circ_modo) {
         s_circ_modo = modo;
         lv_arc_set_range(s_arco, 0, modo ? 1000 : VEL_MAX_ARCO);
         // texto curto antes de medir: com "11:40" na letra grande o rótulo quebrava em
         // duas linhas e o número ficava alto demais no círculo
         lv_label_set_text(s_vel, "0");
-        lv_obj_set_style_text_font(s_vel, modo == 2 ? &gb_font_tempo : &gb_font_speed, 0);
-        lv_obj_align_to(s_vel, s_arco, LV_ALIGN_CENTER, 0, modo == 2 ? -4 : -12);
+        lv_obj_set_style_text_font(s_vel, modo >= 2 ? &gb_font_tempo : &gb_font_speed, 0);
+        lv_obj_align_to(s_vel, s_arco, LV_ALIGN_CENTER, 0, modo >= 2 ? -4 : -12);
         lv_obj_t *circ[] = { s_pz_tit, s_pz_sub };
         for (int i = 0; i < 2; i++) {
             if (modo) lv_obj_clear_flag(circ[i], LV_OBJ_FLAG_HIDDEN);
@@ -283,8 +287,8 @@ static void atualizar_painel(lv_timer_t *t)
             if (modo == 2) lv_obj_clear_flag(cortes[i], LV_OBJ_FLAG_HIDDEN);
             else lv_obj_add_flag(cortes[i], LV_OBJ_FLAG_HIDDEN);
         }
-        lv_label_set_text(s_pz_tit, modo == 2 ? "DESCANSO" : "PAUSA");
-        // na pausa e no descanso o número não é velocidade: o "km/h" sai
+        lv_label_set_text(s_pz_tit, modo == 3 ? "CARGA" : modo == 2 ? "DESCANSO" : "PAUSA");
+        // na pausa, no descanso e na carga o número não é velocidade: o "km/h" sai
         if (modo) lv_obj_add_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_clear_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
     }
@@ -317,6 +321,15 @@ static void atualizar_painel(lv_timer_t *t)
             snprintf(buf, sizeof buf, "faltam %ld min", (long)(f < 1 ? 1 : f));
             lv_label_set_text(s_pz_sub, buf);
         }
+        lv_obj_set_style_text_color(s_pz_tit, cor_pz, 0);
+    } else if (cg) {
+        // carga / descarga: conta o tempo; não há alvo, por isso o arco dá uma volta por hora
+        int32_t seg = s_cg_seg < 0 ? 0 : s_cg_seg;
+        cor_pz = COR_AMARELO;
+        snprintf(buf, sizeof buf, "%ld:%02ld", (long)(seg / 3600), (long)((seg % 3600) / 60));
+        lv_label_set_text(s_vel, buf);
+        lv_arc_set_value(s_arco, (int32_t)((int64_t)(seg % 3600) * 1000 / 3600));
+        lv_label_set_text(s_pz_sub, "não conta como pausa");
         lv_obj_set_style_text_color(s_pz_tit, cor_pz, 0);
     } else if (g.valid && !sem_dados) {
         snprintf(buf, sizeof buf, "%d", v);
@@ -1116,8 +1129,10 @@ static void atualizar_rodape_pausa(const taco_info_t *t)
         s_ds_fim = t->fim_anterior;
         s_ds_red = t->red_disp > 0;
     }
-    // a pausa e o descanso vão para o círculo; o rodapé fica só para martelo / carga
-    bool ver = t->aberta && t->parado && t->tem_hora && (t->atividade == TACO_MARTELO || t->atividade == TACO_CARGA);
+    // a pausa, o descanso e a carga vão para o círculo; o rodapé fica só para o martelo
+    bool ver = t->aberta && t->parado && t->tem_hora && t->atividade == TACO_MARTELO;
+    s_cg_ativo = t->aberta && t->parado && t->tem_hora && t->atividade == TACO_CARGA;
+    if (s_cg_ativo) s_cg_seg = t->seg_atual;
     s_pz_ativo = t->aberta && t->parado && t->tem_hora && t->atividade == TACO_PAUSA;
     if (s_pz_ativo) {
         s_pz_seg = t->seg_atual;
@@ -1150,8 +1165,7 @@ static void atualizar_rodape_pausa(const taco_info_t *t)
         }
     } else {
         fmt_dur(x, sizeof x, seg);
-        snprintf(b, sizeof b, "Parado há %s  •  %s (não conta como pausa)",
-                 x, t->atividade == TACO_CARGA ? "carga" : "martelo");
+        snprintf(b, sizeof b, "Parado há %s  •  martelo (não conta como pausa)", x);
         w = 0;
         cor = COR_AMARELO;
     }
@@ -2422,7 +2436,8 @@ static void atualizar_extra(lv_timer_t *tm)
         lv_label_set_text(s_pn_taco_tit, "TacoGuard  •  abrir");
     } else {
         fmt_hm(x, sizeof x, t.pode_conduzir);
-        snprintf(b, sizeof b, "%s  •  %s", ativ_txt(t.atividade), x);
+        // "Carga / descarga" não cabe no cartão com o tempo: aqui fica só "Carga"
+        snprintf(b, sizeof b, "%s  •  %s", t.atividade == TACO_CARGA ? "Carga" : ativ_txt(t.atividade), x);
         lv_label_set_text(s_pn_taco_val, b);
         lv_obj_set_style_text_color(s_pn_taco_val, ativ_cor(t.atividade), 0);
         fmt_hm(x, sizeof x, t.falta_pausa);
