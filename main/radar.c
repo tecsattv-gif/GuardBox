@@ -831,12 +831,21 @@ static int cmp_ord(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
+#define PARKS_KMH 12   // a partir daqui o rumo do GPS é de confiança
+
+bool radar_parks_a_frente(void)
+{
+    gps_data_t g;
+    gps_get(&g);
+    return g.valid && g.speed_kmh >= PARKS_KMH;
+}
+
 int radar_parks(park_frente_t *out, int max)
 {
     gps_data_t g;
     gps_get(&g);
     if (!g.valid) return 0;
-    bool anda = g.speed_kmh >= 12;
+    bool anda = g.speed_kmh >= PARKS_KMH;
     static ord_t ord[400];
     int n = 0;
     xSemaphoreTake(s_mx, portMAX_DELAY);

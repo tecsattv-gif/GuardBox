@@ -1912,6 +1912,7 @@ static void atualizar_taco_tela(const taco_info_t *t)
 
 // ---------------------------------------------------------------- tela SpeedGuard
 static lv_obj_t *s_rg_pn[3], *s_rg_tab[3], *s_rg_lim, *s_rg_msg, *s_rg_parks, *s_rg_base;
+static lv_obj_t *s_rg_parks_tit;   // "à frente" a andar, "mais próximos" parado
 static int s_rg_limite = 90;
 static int64_t s_rg_msg_ate;
 
@@ -2080,7 +2081,7 @@ static void criar_radar(void)
     p = s_rg_pn[1] = painel_vazio(s_radar);
     lv_obj_t *add = botao(p, &gb_font_24, "+ Adicionar park aqui", 330, 56, pk_abrir);
     lv_obj_align(add, LV_ALIGN_TOP_RIGHT, -12, 0);
-    t = rotulo(p, &gb_font_18, COR_FRACO, "Parks à frente, no seu sentido");
+    t = s_rg_parks_tit = rotulo(p, &gb_font_18, COR_FRACO, "Parks mais próximos");
     lv_obj_align(t, LV_ALIGN_TOP_LEFT, 0, 18);
     s_rg_parks = lv_obj_create(p);
     lv_obj_remove_style_all(s_rg_parks);
@@ -2103,12 +2104,14 @@ static void criar_radar(void)
 
 static void atualizar_parks_lista(void)
 {
+    bool frente = radar_parks_a_frente();
+    lv_label_set_text(s_rg_parks_tit, frente ? "Parks à frente, no seu sentido" : "Parks mais próximos");
     static park_frente_t pk[10];
     static char marca_ant[64] = "";
     int n = radar_parks(pk, 10);
     // só refaz a lista quando muda (evita piscar)
     char marca[64];
-    snprintf(marca, sizeof marca, "%d|%s|%.0f", n, n ? pk[0].nome : "", n ? pk[0].dist_km * 10 : 0);
+    snprintf(marca, sizeof marca, "%d|%d|%s|%.0f", frente, n, n ? pk[0].nome : "", n ? pk[0].dist_km * 10 : 0);
     if (!strcmp(marca, marca_ant) && n) {
         // atualiza só as distâncias
         for (int i = 0; i < n && i < (int)lv_obj_get_child_cnt(s_rg_parks); i++) {
@@ -2122,7 +2125,7 @@ static void atualizar_parks_lista(void)
     strcpy(marca_ant, marca);
     lv_obj_clean(s_rg_parks);
     if (n == 0) {
-        rotulo(s_rg_parks, &gb_font_24, COR_FRACO, "Sem parks à frente (ou sem base carregada)");
+        rotulo(s_rg_parks, &gb_font_24, COR_FRACO, frente ? "Sem parks à frente (ou sem base carregada)" : "Sem parks perto (ou sem GPS / base)");
         return;
     }
     for (int i = 0; i < n; i++) {
@@ -2418,7 +2421,7 @@ static void atualizar_extra(lv_timer_t *tm)
             radar_base_t rb;
             radar_base(&rb);
             lv_label_set_text(s_pn_rad_tit, "SpeedGuard  •  park");
-            lv_label_set_text(s_pn_rad_val, rb.radares || rb.parks ? "Sem parks à frente" : rb.origem);
+            lv_label_set_text(s_pn_rad_val, !(rb.radares || rb.parks) ? rb.origem : radar_parks_a_frente() ? "Sem parks à frente" : "Sem parks perto");
         }
         if (ativa == s_radar && !lv_obj_has_flag(s_rg_pn[1], LV_OBJ_FLAG_HIDDEN)) atualizar_parks_lista();
         if (ativa == s_radar && !lv_obj_has_flag(s_rg_pn[2], LV_OBJ_FLAG_HIDDEN)) {

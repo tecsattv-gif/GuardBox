@@ -42,6 +42,7 @@ typedef struct {
 void radar_iniciar(void);                       // depois do SD, GPS e Wi-Fi
 void radar_alerta(radar_alerta_t *out);
 int  radar_parks(park_frente_t *out, int max);  // parks à frente, no sentido em que vai
+bool radar_parks_a_frente(void);                // true: a andar (só os da frente); false: parado (os mais próximos)
 void radar_base(radar_base_t *out);
 
 // reportar no sítio onde está agora (posição e rumo do GPS)
