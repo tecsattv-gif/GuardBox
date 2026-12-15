@@ -1,8 +1,13 @@
 file(GLOB FONT_SRCS "fonts/*.c")
+# base de radares e parks da Europa: criada por tools/gerar_base.py (ver build.yml).
+# Sem ela o programa compila na mesma, com a base vazia.
+if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/base.bin")
+    file(WRITE "${CMAKE_CURRENT_LIST_DIR}/base.bin" "vazia")
+endif()
 idf_component_register(
-    SRCS "main.c" "gps.c" "ui.c" "config.c" "wifi.c" "ota.c" "audio.c" "sdcard.c" "taco.c" "radar.c" "net.c" "ponte.c" "board_p4.c" "lvgl_glue.c" ${FONT_SRCS}
+    SRCS "main.c" "gps.c" "ui.c" "config.c" "wifi.c" "ota.c" "audio.c" "sdcard.c" "taco.c" "radar.c" "base.c" "net.c" "ponte.c" "board_p4.c" "lvgl_glue.c" ${FONT_SRCS}
     INCLUDE_DIRS "."
-    EMBED_FILES "bip.wav"
+    EMBED_FILES "bip.wav" "base.bin"
     REQUIRES esp_driver_uart esp_driver_gpio esp_driver_i2c esp_driver_ledc esp_driver_ppa esp_driver_i2s esp_driver_sdmmc sdmmc fatfs vfs esp_partition
              esp_lcd esp_timer esp_mm esp_hw_support nvs_flash
              esp_wifi esp_netif esp_event esp_http_client esp_https_ota app_update json mbedtls

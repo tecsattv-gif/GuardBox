@@ -1,7 +1,8 @@
 // GuardBox - SpeedGuard na placa.
 // Base de radares e parks: a mesma do app SpeedGuard (ramo "data" do
 // repositório, pedaços de 2° x 2°). Lê do cartão SD (/sdcard/sg/radars e
-// /sdcard/sg/parks); o que faltar descarrega com Wi-Fi e guarda no cartão.
+// /sdcard/sg/parks); sem cartão usa a base da Europa incluída no programa
+// (base.bin); fora dessa zona descarrega com Wi-Fi e guarda no cartão.
 // Comunidade: os mesmos radares, avisos e parks do Firebase do SpeedGuard.
 #include "radar.h"
 
@@ -21,6 +22,7 @@
 #include "nvs.h"
 
 #include "audio.h"
+#include "base.h"
 #include "config.h"
 #include "gps.h"
 #include "net.h"
@@ -78,6 +80,10 @@ static char s_tiles[MAX_TILES][16]; static int s_ntiles;
 static int s_ncom, s_navisos;
 static SemaphoreHandle_t s_mx;
 static char s_origem[48] = "A carregar…";
+static volatile int s_net_st;   // última resposta da internet (0 = ainda nada, -1 = sem resposta)
+
+extern const uint8_t base_ini[] asm("_binary_base_bin_start");
+extern const uint8_t base_fim[] asm("_binary_base_bin_end");
 
 // alerta atual
 static radar_alerta_t s_alerta;
@@ -188,24 +194,36 @@ static bool escrever_arquivo(const char *cam, const char *b, size_t n)
     return ok;
 }
 
-// lê um pedaço do cartão; se não houver, descarrega (Wi-Fi) e guarda no cartão
-static char *obter_pedaco(const char *tipo, const char *k)
+static char *ler_pedaco_sd(const char *tipo, const char *k)
 {
+    if (!sdcard_montado()) return NULL;
+    char cam[80];
+    snprintf(cam, sizeof cam, SDCARD_RAIZ "/sg/%s/%s.json", tipo, k);
+    return ler_arquivo(cam, NULL);
+}
+
+// descarrega um pedaço (Wi-Fi) e guarda-o no cartão. *ok = houve resposta
+// válida, mesmo que o pedaço não tenha dados (mar, etc.: 404)
+static char *descarregar_pedaco(const char *tipo, const char *k, bool *ok)
+{
+    *ok = false;
+    if (wifi_estado() != WIFI_LIGADO) return NULL;
     char cam[80];
     snprintf(cam, sizeof cam, SDCARD_RAIZ "/sg/%s/%s.json", tipo, k);
     char *b = NULL;
-    if (sdcard_montado()) b = ler_arquivo(cam, NULL);
-    if (b) return b;
     char url[128];
     snprintf(url, sizeof url, URL_DADOS "/%s/%s.json", tipo, k);
     size_t n = 0;
     int st = net_http("GET", url, NULL, &b, &n, 8 * 1024 * 1024);
+    s_net_st = st;
     if (st == 404) {   // pedaço sem dados (mar, etc.): guarda vazio para não pedir outra vez
         free(b);
         if (sdcard_montado()) escrever_arquivo(cam, "[]", 2);
+        *ok = true;
         return NULL;
     }
-    if (st != 200) { free(b); return NULL; }
+    if (st != 200 || !b) { free(b); return NULL; }
+    *ok = true;
     if (sdcard_montado()) escrever_arquivo(cam, b, n);
     ESP_LOGI(TAG, "descarregado %s/%s (%u bytes)", tipo, k, (unsigned)n);
     return b;
@@ -305,6 +323,42 @@ static int juntar_parks(const char *json, park_t *out, int n, int max)
     return n;
 }
 
+// pedaços da base incluída no programa
+static int juntar_radares_base(int la, int lo, rad_t *out, int n, int max)
+{
+    int k;
+    const base_rad_t *b = base_radares(la, lo, &k);
+    for (int i = 0; i < k && n < max; i++, n++) {
+        rad_t *r = &out[n];
+        memset(r, 0, sizeof *r);
+        r->lat = b[i].lat / 1e6;
+        r->lon = b[i].lon / 1e6;
+        r->td = b[i].td;
+        r->rb = b[i].rb;
+        r->mao_unica = b[i].mao_unica;
+        r->tipo = b[i].tipo;
+        r->limite = b[i].limite;
+    }
+    return n;
+}
+
+static int juntar_parks_base(int la, int lo, park_t *out, int n, int max)
+{
+    int k;
+    const base_park_t *b = base_parks(la, lo, &k);
+    for (int i = 0; i < k && n < max; i++, n++) {
+        park_t *p = &out[n];
+        memset(p, 0, sizeof *p);
+        p->lat = b[i].lat / 1e6;
+        p->lon = b[i].lon / 1e6;
+        p->rb = b[i].rb;
+        p->mao_unica = b[i].mao_unica;
+        p->flags = b[i].flags;
+        snprintf(p->nome, sizeof p->nome, "%s", base_nome(&b[i]));
+    }
+    return n;
+}
+
 // os meus parks (guardados no cartão e na NVS): uma linha "lat;lon;rumo;flags;nome"
 static int juntar_meus_parks(park_t *out, int n, int max)
 {
@@ -367,6 +421,7 @@ static void buscar_comunidade(double lat, double lon)
     snprintf(corpo + p, sizeof corpo - p, "]}}}},\"limit\":%d}}", MAX_COM);
     char *r = NULL;
     int st = net_http("POST", FB_BASE ":runQuery?key=" FB_KEY, corpo, &r, NULL, 2 * 1024 * 1024);
+    s_net_st = st;
     if (st != 200 || !r) { free(r); return; }
     cJSON *a = cJSON_Parse(r);
     free(r);
@@ -417,6 +472,7 @@ static void buscar_parks_comunidade(void)
         "{\"stringValue\":\"park_privado\"},{\"stringValue\":\"park_free\"},{\"stringValue\":\"park_zona\"}]}}}},\"limit\":5000}}";
     char *r = NULL;
     int st = net_http("POST", FB_BASE ":runQuery?key=" FB_KEY, corpo, &r, NULL, 4 * 1024 * 1024);
+    s_net_st = st;
     if (st != 200 || !r) { free(r); return; }
     cJSON *a = cJSON_Parse(r);
     free(r);
@@ -489,26 +545,49 @@ static int tiles_precisos(double lat, double lon, char out[][16])
     return n;
 }
 
-static void recarregar(double lat, double lon, bool forcar)
+static bool s_sd_visto;        // o cartão já estava montado na última carga
+static int64_t s_tentar_em;    // depois de falhar: só volta a tentar a esta hora
+
+static void recarregar(double lat, double lon)
 {
     char quero[MAX_TILES][16];
     int nq = tiles_precisos(lat, lon, quero);
-    bool igual = nq == s_ntiles && !forcar;
+    bool sd = sdcard_montado();
+    bool igual = nq == s_ntiles && sd == s_sd_visto;
     for (int i = 0; i < nq && igual; i++) if (!tile_carregado(quero[i])) igual = false;
     if (igual) return;
+    if (sd == s_sd_visto && esp_timer_get_time() < s_tentar_em) return;
 
     rad_t *nr = heap_caps_malloc(sizeof(rad_t) * MAX_RAD, MALLOC_CAP_SPIRAM);
     park_t *np = heap_caps_malloc(sizeof(park_t) * MAX_PARK, MALLOC_CAP_SPIRAM);
     if (!nr || !np) { free(nr); free(np); return; }
-    int nrad = 0, npark = 0, ok = 0;
-    bool online = false;
+    const int max_r = MAX_RAD - MAX_COM, max_p = MAX_PARK - 400;
+    int nrad = 0, npark = 0, ok = 0, do_sd = 0, da_base = 0;
     for (int i = 0; i < nq; i++) {
-        char *b = obter_pedaco("radars", quero[i]);
-        if (b) { nrad = juntar_radares(b, nr, nrad, MAX_RAD - MAX_COM); free(b); ok++; }
-        b = obter_pedaco("parks", quero[i]);
-        if (b) { npark = juntar_parks(b, np, npark, MAX_PARK - 400); free(b); }
+        int la = 0, lo = 0;
+        sscanf(quero[i], "%d_%d", &la, &lo);
+        bool incluido = base_cobre(la, lo), ok_r = true, ok_p = true;
+        char *b = ler_pedaco_sd("radars", quero[i]);
+        if (b) do_sd++;
+        else if (incluido) { nrad = juntar_radares_base(la, lo, nr, nrad, max_r); da_base++; }
+        else b = descarregar_pedaco("radars", quero[i], &ok_r);
+        if (b) { nrad = juntar_radares(b, nr, nrad, max_r); free(b); }
+        b = ler_pedaco_sd("parks", quero[i]);
+        if (!b) {
+            if (incluido) npark = juntar_parks_base(la, lo, np, npark, max_p);
+            else b = descarregar_pedaco("parks", quero[i], &ok_p);
+        }
+        if (b) { npark = juntar_parks(b, np, npark, max_p); free(b); }
+        if (ok_r && ok_p) ok++;
     }
-    online = !sdcard_montado();
+    s_sd_visto = sd;
+    s_tentar_em = ok == nq ? 0 : esp_timer_get_time() + (s_net_st ? 60 : 10) * 1000000LL;
+    if (ok == 0 && s_rad && s_nrad > 0) {   // nada de novo: fica com a base que já tinha
+        free(nr);
+        free(np);
+        ESP_LOGW(TAG, "base: sem resposta (%d), fica a anterior", s_net_st);
+        return;
+    }
     npark = juntar_meus_parks(np, npark, MAX_PARK - 300);
 
     xSemaphoreTake(s_mx, portMAX_DELAY);
@@ -519,13 +598,17 @@ static void recarregar(double lat, double lon, bool forcar)
     s_park = np;
     s_npark = npark;
     s_ncom = 0;
+    s_navisos = 0;
     // os pedaços que não se conseguiram ler ficam por carregar (tenta outra vez)
     s_ntiles = 0;
     if (ok == nq) {
         for (int i = 0; i < nq; i++) strcpy(s_tiles[s_ntiles++], quero[i]);
     }
-    snprintf(s_origem, sizeof s_origem, ok == 0 ? "Sem base: precisa de cartão SD ou Wi-Fi" :
-             online ? "Base online (sem cartão SD)" : "Base no cartão SD");
+    uint32_t d = base_data();
+    if (ok == 0) snprintf(s_origem, sizeof s_origem, "Sem base nesta zona: precisa de Wi-Fi");
+    else if (da_base) snprintf(s_origem, sizeof s_origem, "Base da Europa de %02u/%02u/%02u",
+                               (unsigned)(d % 100), (unsigned)(d / 100 % 100), (unsigned)(d / 10000 % 100));
+    else snprintf(s_origem, sizeof s_origem, do_sd ? "Base no cartão SD" : "Base online (sem cartão SD)");
     xSemaphoreGive(s_mx);
     ESP_LOGI(TAG, "base: %d radares, %d parks (%d/%d pedacos)", nrad, npark, ok, nq);
 }
@@ -558,7 +641,6 @@ static void tarefa_rede(void *arg)
 {
     (void)arg;
     int64_t ult_com = 0, ult_parks = 0, ult_base = 0;
-    bool forcar = false;
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(5000));
         if (!s_tem_pos) continue;
@@ -567,10 +649,8 @@ static void tarefa_rede(void *arg)
         bool wifi = wifi_estado() == WIFI_LIGADO;
         if (us - ult_base > 10000000LL) {
             ult_base = us;
-            recarregar(lat, lon, forcar);
-            forcar = false;
-            if (s_ntiles == 0) forcar = true;   // falhou: tenta outra vez
-            else aplicar_comunidade();
+            recarregar(lat, lon);
+            aplicar_comunidade();
         }
         if (wifi && g_cfg.comunidade) {
             enviar_pendentes();
@@ -716,8 +796,26 @@ static void tarefa_alertas(void *arg)
 }
 
 // ------------------------------------------------------------------ API
+// JSON na PSRAM: em pedaços pequenos gastava a memória interna toda e deixava
+// o Wi-Fi e as ligações seguras sem espaço
+static void *json_malloc(size_t n)
+{
+    void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM);
+    return p ? p : malloc(n);
+}
+
 void radar_iniciar(void)
 {
+    cJSON_Hooks h = {.malloc_fn = json_malloc, .free_fn = free};
+    cJSON_InitHooks(&h);
+    size_t nb = base_fim - base_ini;
+    const uint8_t *pb = base_ini;
+    if ((uintptr_t)pb & 3) {   // o compilador não garante o alinhamento dos ficheiros incluídos
+        uint8_t *c = heap_caps_aligned_alloc(4, nb, MALLOC_CAP_SPIRAM);
+        if (c) memcpy(c, pb, nb);
+        pb = c;
+    }
+    if (!base_abrir(pb, nb)) ESP_LOGE(TAG, "base incluida vazia ou estragada");
     s_mx = xSemaphoreCreateMutex();
     carregar_pend();
     xTaskCreate(tarefa_alertas, "radar", 6144, NULL, 5, NULL);
@@ -778,6 +876,7 @@ void radar_base(radar_base_t *o)
     o->tiles = s_ntiles;
     o->sd = sdcard_montado();
     o->pendentes = s_npend;
+    o->net = s_net_st;
     snprintf(o->origem, sizeof o->origem, "%s", s_origem);
     xSemaphoreGive(s_mx);
 }

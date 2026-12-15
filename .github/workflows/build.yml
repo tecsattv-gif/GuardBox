@@ -14,6 +14,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Base do SpeedGuard (radares e parks)
+        uses: actions/checkout@v4
+        with:
+          repository: tecsattv-gif/SpeedGuard
+          ref: data
+          path: base-sg
+
+      - name: Incluir a base da Europa no programa
+        run: python3 tools/gerar_base.py base-sg main/base.bin
+
       - name: Compilar (ESP-IDF v5.5.4, ESP32-P4)
         uses: espressif/esp-idf-ci-action@v1
         with:

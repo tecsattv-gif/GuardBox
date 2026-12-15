@@ -2359,7 +2359,7 @@ static void criar_config_extra(lv_obj_t *lista)
 static void atualizar_extra(lv_timer_t *tm)
 {
     (void)tm;
-    char b[320], x[16];
+    char b[448], x[16];
     taco_info_t t;
     taco_info(&t);
     lv_obj_t *ativa = lv_scr_act();
@@ -2424,10 +2424,15 @@ static void atualizar_extra(lv_timer_t *tm)
         if (ativa == s_radar && !lv_obj_has_flag(s_rg_pn[2], LV_OBJ_FLAG_HIDDEN)) {
             radar_base_t rb;
             radar_base(&rb);
+            char net[32];
+            if (rb.net == 200) snprintf(net, sizeof net, "ok");
+            else if (rb.net == 0) snprintf(net, sizeof net, "ainda sem pedidos");
+            else if (rb.net < 0) snprintf(net, sizeof net, "sem resposta");
+            else snprintf(net, sizeof net, "erro %d", rb.net);
             snprintf(b, sizeof b,
                      "%s\n\nRadares perto: %d\nAvisos da comunidade: %d\nParks perto: %d\nPedaços da base: %d\n"
-                     "Reportes à espera de Wi-Fi: %d\n\nVozes: %s",
-                     rb.origem, rb.radares, rb.avisos, rb.parks, rb.tiles, rb.pendentes,
+                     "Reportes à espera de Wi-Fi: %d\nInternet: %s\n\nVozes: %s",
+                     rb.origem, rb.radares, rb.avisos, rb.parks, rb.tiles, rb.pendentes, net,
                      audio_tem_vozes() ? audio_pasta_vozes() : "sem vozes no cartão (só bipe)");
             lv_label_set_text(s_rg_base, b);
         }
@@ -2436,7 +2441,7 @@ static void atualizar_extra(lv_timer_t *tm)
                 snprintf(b, sizeof b, "%lu MB  •  vozes: %s", (unsigned long)sdcard_mb(),
                          audio_tem_vozes() ? "sim" : "não (copie a pasta GuardBox_vozes)");
             else
-                snprintf(b, sizeof b, "Sem cartão (a base de radares vem pela internet)");
+                snprintf(b, sizeof b, "Sem cartão (usa a base da Europa incluída)");
             lv_label_set_text(s_cfg_sd, b);
         }
     }

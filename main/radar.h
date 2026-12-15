@@ -35,6 +35,7 @@ typedef struct {
     int radares, avisos, parks, tiles;
     bool sd;
     int pendentes;   // reportes à espera de Wi-Fi
+    int net;         // última resposta da internet (código HTTP, -1 = sem resposta, 0 = nada ainda)
     char origem[48];
 } radar_base_t;
 
