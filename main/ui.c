@@ -268,6 +268,9 @@ static void atualizar_painel(lv_timer_t *t)
     if (modo != s_circ_modo) {
         s_circ_modo = modo;
         lv_arc_set_range(s_arco, 0, modo ? 1000 : VEL_MAX_ARCO);
+        // texto curto antes de medir: com "11:40" na letra grande o rótulo quebrava em
+        // duas linhas e o número ficava alto demais no círculo
+        lv_label_set_text(s_vel, "0");
         lv_obj_set_style_text_font(s_vel, modo == 2 ? &gb_font_tempo : &gb_font_speed, 0);
         lv_obj_align_to(s_vel, s_arco, LV_ALIGN_CENTER, 0, modo == 2 ? -4 : -12);
         lv_obj_t *circ[] = { s_pz_tit, s_pz_sub };
@@ -281,9 +284,8 @@ static void atualizar_painel(lv_timer_t *t)
             else lv_obj_add_flag(cortes[i], LV_OBJ_FLAG_HIDDEN);
         }
         lv_label_set_text(s_pz_tit, modo == 2 ? "DESCANSO" : "PAUSA");
-        // com a jornada fechada parado, o "km/h" sai (o descanso ocupa o círculo)
-        // (com o rodapé visível ele volta a escondê-lo na atualização seguinte)
-        if (modo == 2) lv_obj_add_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
+        // na pausa e no descanso o número não é velocidade: o "km/h" sai
+        if (modo) lv_obj_add_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_clear_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
     }
     lv_color_t cor_pz = s_pz_feita ? COR_DESTAQUE : lv_color_hex(0x4FA3F7);
@@ -343,7 +345,10 @@ static void atualizar_painel(lv_timer_t *t)
             s_ult_som = resta;
         }
         cor_velocidade(COR_VERMELHO);
-        lv_obj_clear_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
+        if (lv_obj_has_flag(s_aviso, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_clear_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_translate_y(s_vel, -24, 0);   // o número sobe para a faixa não o tapar
+        }
         if (resta > 0) {
             snprintf(buf, sizeof buf, "Acima de %d km/h", g_cfg.limite_kmh);
             char nb[16];
@@ -362,7 +367,10 @@ static void atualizar_painel(lv_timer_t *t)
         lv_label_set_text(s_aviso_txt, buf);
     } else {
         s_acima_desde = 0;
-        lv_obj_add_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
+        if (!lv_obj_has_flag(s_aviso, LV_OBJ_FLAG_HIDDEN)) {
+            lv_obj_add_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_set_style_translate_y(s_vel, 0, 0);
+        }
         cor_velocidade(modo ? cor_pz : v >= g_cfg.limite_kmh - 3 ? COR_AMARELO : COR_DESTAQUE);
     }
 }
@@ -955,7 +963,7 @@ static void criar_painel(void)
     lv_obj_set_style_text_align(s_vel, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align_to(s_vel, s_arco, LV_ALIGN_CENTER, 0, -12);
     s_kmh = rotulo(s_painel, &gb_font_24, COR_FRACO, "km/h");
-    lv_obj_align_to(s_kmh, s_arco, LV_ALIGN_BOTTOM_MID, 0, -46);
+    lv_obj_align_to(s_kmh, s_arco, LV_ALIGN_CENTER, 0, 90);   // logo por baixo do número
     // pausa no velocímetro: "PAUSA" por cima do número e "faltam X min" por baixo
     s_pz_tit = rotulo(s_painel, &gb_font_24, lv_color_hex(0x4FA3F7), "PAUSA");
     lv_obj_set_width(s_pz_tit, 260);
@@ -1117,14 +1125,10 @@ static void atualizar_rodape_pausa(const taco_info_t *t)
         s_pz_feita = t->cond_cont == 0 || t->seg_atual >= 45 * 60;
     }
     if (!ver) {
-        if (!lv_obj_has_flag(s_rod, LV_OBJ_FLAG_HIDDEN)) {
-            lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
-            lv_obj_clear_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);
-        }
+        lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
         return;
     }
     lv_obj_clear_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(s_kmh, LV_OBJ_FLAG_HIDDEN);   // parado: o "km/h" dá lugar ao rodapé
     char b[120], x[16], y[16];
     int32_t seg = t->seg_atual < 0 ? 0 : t->seg_atual;
     int32_t w = 760;
@@ -1178,7 +1182,7 @@ static void criar_cartoes_painel(lv_obj_t *col)
     lv_obj_align(s_pn_taco_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     lv_obj_t *r = cartao(col, 0, 276, 270, 84);
-    lv_obj_set_style_pad_ver(r, 10, 0);
+    lv_obj_set_style_pad_ver(r, 8, 0);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(r, lv_color_hex(0x232A32), LV_STATE_PRESSED);
     lv_obj_add_event_cb(r, abrir_radar, LV_EVENT_CLICKED, NULL);
@@ -1187,7 +1191,7 @@ static void criar_cartoes_painel(lv_obj_t *col)
     lv_label_set_long_mode(s_pn_rad_tit, LV_LABEL_LONG_DOT);
     lv_obj_align(s_pn_rad_tit, LV_ALIGN_TOP_LEFT, 0, 0);
     s_pn_rad_val = rotulo(r, &gb_font_18, COR_TEXTO, "–");
-    lv_obj_set_width(s_pn_rad_val, 242);
+    lv_obj_set_size(s_pn_rad_val, 242, 44);   // nome do park em até duas linhas
     lv_label_set_long_mode(s_pn_rad_val, LV_LABEL_LONG_DOT);
     lv_obj_align(s_pn_rad_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 }
@@ -2430,7 +2434,7 @@ static void atualizar_extra(lv_timer_t *tm)
         int ta = ponte_tacho_atividade();
         if (ta >= 0) {
             tacho_hm(x, sizeof x, 0xF923);
-            snprintf(b, sizeof b, "Tacógrafo: %s  •  contínua %s", tacho_ativ_txt(ta), x);
+            snprintf(b, sizeof b, "Tacóg.: %s  •  %s", tacho_ativ_txt(ta), x);
             lv_label_set_text(s_pn_taco_tit, b);
         }
     }
@@ -2456,11 +2460,14 @@ static void atualizar_extra(lv_timer_t *tm)
     if ((conta++ % 4) == 0) {
         park_frente_t pk[1];
         if (radar_parks(pk, 1) == 1) {
-            snprintf(b, sizeof b, "%.1f km  •  %s", pk[0].dist_km, pk[0].nome);
-            lv_label_set_text(s_pn_rad_val, b);
+            // a distância vai no título, para o nome ter o cartão todo
+            snprintf(b, sizeof b, "SpeedGuard  •  %.1f km", pk[0].dist_km);
+            lv_label_set_text(s_pn_rad_tit, b);
+            lv_label_set_text(s_pn_rad_val, pk[0].nome);
         } else {
             radar_base_t rb;
             radar_base(&rb);
+            lv_label_set_text(s_pn_rad_tit, "SpeedGuard  •  park");
             lv_label_set_text(s_pn_rad_val, rb.radares || rb.parks ? "Sem parks à frente" : rb.origem);
         }
         if (ativa == s_radar && !lv_obj_has_flag(s_rg_pn[1], LV_OBJ_FLAG_HIDDEN)) atualizar_parks_lista();

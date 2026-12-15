@@ -24,7 +24,7 @@
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.8.15"
+#define GUARDBOX_VERSION "0.8.16"
 
 // diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
 // está. Se a tela travar, a última linha mostra onde.

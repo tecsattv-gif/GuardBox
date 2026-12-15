@@ -616,10 +616,13 @@ void taco_definir_atividade(taco_ativ_t a)
     xSemaphoreTake(s_mx, portMAX_DELAY);
     // sem a hora do GPS (logo a seguir a ligar) "parado desde" ainda não vale nada:
     // era daqui que vinham as pausas de 499240 h
-    if (s.aberta && s_parado && s_tem_hora && s_parado_desde >= s.inicio && s_parado_desde <= s.ultimo_t) {
-        // a escolha vale desde que parou (se ainda estava no martelo automático)
-        int64_t desde = (s.atividade == TACO_MARTELO && s.inicio_ativ >= s_parado_desde) ? s_parado_desde : s.ultimo_t;
-        if (desde == s_parado_desde && s.atividade == TACO_MARTELO && a != TACO_MARTELO) {
+    if (s.aberta && s_parado && s_tem_hora) {
+        // a escolha vale desde que parou, se ainda está no martelo automático dessa paragem.
+        // Jornada aberta já parado (parou antes do início) ou martelo escolhido à mão:
+        // vale a partir do toque. Até à 0.8.15 o toque era ignorado no primeiro caso.
+        bool automatico = s.atividade == TACO_MARTELO && s_parado_desde >= s.inicio &&
+                          s.inicio_ativ == s_parado_desde && s_parado_desde <= s.ultimo_t;
+        if (automatico && a != TACO_MARTELO) {
             int32_t ja = (int32_t)(s.ultimo_t - s_parado_desde);
             s.trab_dia -= ja;
             if (s.trab_dia < 0) s.trab_dia = 0;
