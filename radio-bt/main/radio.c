@@ -1,0 +1,296 @@
+// Baixa a rádio (http), descodifica (MP3 ou AAC) e guarda som pronto para o Bluetooth.
+#include "comum.h"
+#include "util.h"
+#include <errno.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "lwip/netdb.h"
+#include "lwip/sockets.h"
+#include "esp_aac_dec.h"
+#include "esp_mp3_dec.h"
+#include "esp_audio_simple_dec.h"
+
+#define TAG "radio"
+#define PCM_N   2304    // som pronto para o Bluetooth, em quadros estéreo (52 ms)
+#define RES_MAX 24576   // reserva da rádio (som comprimido)
+// memória livre exigida antes de abrir cada descodificador (medido em simulação, com folga para o Wi-Fi)
+#define PRECISA_MP3 42000
+#define PRECISA_AAC 75000
+
+
+// Reserva da rádio (som ainda comprimido), em palavras de 32 bits.
+// Um só escritor (tarefa_rede) e um só leitor (tarefa_som).
+static volatile uint32_t *s_res;
+static size_t s_res_n;                       // em palavras
+static _Atomic uint32_t s_res_e, s_res_l;    // total de palavras escritas e lidas
+
+// Som pronto: cada quadro estéreo (2 x 16 bits) é uma palavra.
+// Escritor: tarefa_som; leitor: Bluetooth.
+static volatile uint32_t *s_pcm;
+static _Atomic uint32_t s_pcm_e, s_pcm_l;
+
+static size_t pcm_ha(void) { return s_pcm_e - s_pcm_l; }
+
+static void pcm_escrever(const int16_t *d, size_t fr)
+{
+    for (size_t i = 0; i < fr; i++) {
+        while (s_pcm_e - s_pcm_l >= PCM_N) {
+            if (!g_tocando) return;
+            vTaskDelay(pdMS_TO_TICKS(3));
+        }
+        s_pcm[s_pcm_e % PCM_N] = (uint16_t)d[i * 2] | (uint32_t)(uint16_t)d[i * 2 + 1] << 16;
+        s_pcm_e++;
+    }
+}
+
+static size_t res_ha(void) { return (s_res_e - s_res_l) * 4; }
+
+static void res_escrever(const uint8_t *d, size_t n)
+{
+    static uint32_t w;
+    static int k;
+    while (n--) {
+        w |= (uint32_t)*d++ << (8 * k);
+        if (++k < 4) continue;
+        while (s_res_e - s_res_l >= s_res_n) {
+            if (!g_tocando) { w = 0; k = 0; return; }
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+        s_res[s_res_e % s_res_n] = w;
+        s_res_e++;
+        w = 0;
+        k = 0;
+    }
+}
+
+static size_t res_ler(uint8_t *d, size_t max)
+{
+    size_t n = 0;
+    while (n + 4 <= max && s_res_l != s_res_e) {
+        uint32_t w = s_res[s_res_l % s_res_n];
+        s_res_l++;
+        for (int i = 0; i < 4; i++, w >>= 8) d[n++] = (uint8_t)w;
+    }
+    return n;
+}
+static volatile codec_t s_codec = C_OUTRO;
+static volatile uint32_t s_cortes, s_quedas, s_bytes;
+static volatile int64_t s_desde;
+
+static int ligar(const url_t *u)
+{
+    struct addrinfo h = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *a = NULL;
+    if (getaddrinfo(u->host, u->porta, &h, &a) != 0 || !a) { ESP_LOGW(TAG, "não achei %s", u->host); return -1; }
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct timeval t = {.tv_sec = 8};
+    if (s >= 0) {
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, &t, sizeof t);
+        if (connect(s, a->ai_addr, a->ai_addrlen) != 0) { close(s); s = -1; }
+    }
+    freeaddrinfo(a);
+    if (s < 0) { ESP_LOGW(TAG, "o servidor da rádio não respondeu"); return -1; }
+    char p[420];
+    int n = snprintf(p, sizeof p, "GET %s HTTP/1.0\r\nHost: %s:%s\r\nUser-Agent: GuardBoxRadio/0.1\r\n"
+                     "Accept: */*\r\nConnection: close\r\n\r\n", u->cam, u->host, u->porta);
+    if (send(s, p, n, 0) != n) { close(s); return -1; }
+    return s;
+}
+
+// lê o cabeçalho byte a byte, para não comer o início do som
+static bool cabecalho(int s, resp_t *r)
+{
+    static char c[1536];
+    size_t n = 0;
+    while (n < sizeof c - 1) {
+        if (recv(s, c + n, 1, 0) != 1) return false;
+        n++;
+        if (n >= 4 && !memcmp(c + n - 4, "\r\n\r\n", 4)) break;
+    }
+    c[n] = 0;
+    resp_ler(c, r);
+    return r->codigo > 0;
+}
+
+static int abrir(void)
+{
+    static bool ponto_virgula = false;   // Shoutcast antigo: a página vem em "/" e o som em "/;"
+    static char url[200];
+    snprintf(url, sizeof url, "%s", g_cfg.url);
+    for (int i = 0; i < 4; i++) {
+        url_t u;
+        if (!url_ler(url, &u)) { ESP_LOGE(TAG, "endereço não aceite neste teste (só http): %s", url); return -1; }
+        if (ponto_virgula && !strcmp(u.cam, "/")) strcpy(u.cam, "/;");
+        int s = ligar(&u);
+        if (s < 0) return -1;
+        resp_t r;
+        if (!cabecalho(s, &r)) { close(s); return -1; }
+        ESP_LOGI(TAG, "resposta %d, som %s", r.codigo, r.codec == C_MP3 ? "MP3" : r.codec == C_AAC ? "AAC" : "?");
+        if (r.codigo >= 300 && r.codigo < 400 && r.local[0]) { close(s); snprintf(url, sizeof url, "%s", r.local); continue; }
+        if (r.codigo == 200 && (r.codec == C_MP3 || r.codec == C_AAC)) {
+            if (s_codec == C_OUTRO) s_codec = r.codec;
+            if (s_codec != r.codec) esp_restart();   // a rádio mudou de formato: começar do zero
+            return s;
+        }
+        close(s);
+        if (r.codigo == 200 && r.codec == C_TEXTO && !ponto_virgula) { ponto_virgula = true; continue; }
+        return -1;
+    }
+    return -1;
+}
+
+static void tarefa_rede(void *x)
+{
+    static uint8_t b[1460];
+    while (true) {
+        if (!g_wifi) { g_sit = SIT_SEM_WIFI; vTaskDelay(pdMS_TO_TICKS(500)); continue; }
+        if (!g_tocando) { vTaskDelay(pdMS_TO_TICKS(200)); continue; }
+        int s = abrir();
+        if (s < 0) { g_sit = SIT_SEM_RADIO; vTaskDelay(pdMS_TO_TICKS(3000)); continue; }
+        if (g_sit != SIT_ERRO_SOM) g_sit = SIT_OK;
+        while (g_tocando && g_wifi) {
+            int n = recv(s, b, sizeof b, 0);
+            if (n <= 0) { ESP_LOGW(TAG, "a ligação à rádio caiu (%d)", n < 0 ? errno : 0); s_quedas++; break; }
+            s_bytes += n;
+            res_escrever(b, n);
+        }
+        close(s);
+        vTaskDelay(pdMS_TO_TICKS(300));
+    }
+}
+
+static esp_audio_simple_dec_handle_t abrir_dec(codec_t c)
+{
+    if (heap_caps_get_free_size(MALLOC_CAP_8BIT) < (c == C_AAC ? PRECISA_AAC : PRECISA_MP3)) {
+        ESP_LOGE(TAG, "memória a menos para tocar %s: livre %u", c == C_AAC ? "AAC" : "MP3", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+        return NULL;
+    }
+    esp_aac_dec_cfg_t a = ESP_AAC_DEC_CONFIG_DEFAULT();
+    a.aac_plus_enable = true;
+    esp_audio_simple_dec_cfg_t d = {.dec_type = c == C_MP3 ? ESP_AUDIO_SIMPLE_DEC_TYPE_MP3 : ESP_AUDIO_SIMPLE_DEC_TYPE_AAC};
+    if (c == C_AAC) { d.dec_cfg = &a; d.cfg_size = sizeof a; }
+    esp_audio_simple_dec_handle_t h = NULL;
+    int e = esp_audio_simple_dec_open(&d, &h);
+    if (e != ESP_AUDIO_ERR_OK) ESP_LOGE(TAG, "descodificador: erro %d (livre %u)", e, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    return e == ESP_AUDIO_ERR_OK ? h : NULL;
+}
+
+static void tarefa_som(void *x)
+{
+    static uint8_t in[1024];
+    static int16_t saida[256 * 2];
+    static conv_t cv;
+    uint32_t cap = 4608;
+    uint8_t *pcm = malloc(cap);
+    esp_audio_simple_dec_handle_t h = NULL;
+    bool encher = true, tocou = false, info_dita = false;
+    int falhas = 0;
+    while (true) {
+        if (!h) {
+            if (s_codec == C_OUTRO || !pcm) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
+            h = abrir_dec(s_codec);
+            if (!h) { g_sit = SIT_ERRO_SOM; vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
+        }
+        if (encher) {   // junta som antes de começar (ou depois de um corte)
+            if (res_ha() < s_res_n * 3) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
+            encher = false;
+            if (!s_desde) s_desde = esp_timer_get_time();
+        }
+        size_t n = res_ler(in, sizeof in);
+        if (!n) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+            if (!g_tocando) { encher = true; tocou = false; continue; }
+            if (tocou && pcm_ha() < 512) { s_cortes++; encher = true; tocou = false; ESP_LOGW(TAG, "corte no som n.º %lu", (unsigned long)s_cortes); }
+            continue;
+        }
+        esp_audio_simple_dec_raw_t raw = {.buffer = in, .len = n};
+        while (raw.len) {
+            esp_audio_simple_dec_out_t o = {.buffer = pcm, .len = cap};
+            raw.consumed = 0;
+            int e = esp_audio_simple_dec_process(h, &raw, &o);
+            if (e == ESP_AUDIO_ERR_BUFF_NOT_ENOUGH && o.needed_size > cap) {
+                uint8_t *m = realloc(pcm, o.needed_size);
+                if (!m) { g_sit = SIT_ERRO_SOM; break; }
+                pcm = m;
+                cap = o.needed_size;
+                continue;
+            }
+            if (e != ESP_AUDIO_ERR_OK && e != ESP_AUDIO_ERR_DATA_LACK && e != ESP_AUDIO_ERR_CONTINUE) {
+                if (++falhas > 30) {   // dados estragados: recomeçar o descodificador
+                    ESP_LOGW(TAG, "descodificador recomeçado (erro %d)", e);
+                    esp_audio_simple_dec_close(h);
+                    h = NULL;
+                    falhas = 0;
+                }
+                break;
+            }
+            raw.buffer += raw.consumed;
+            raw.len -= raw.consumed;
+            if (o.decoded_size) {
+                falhas = 0;
+                esp_audio_simple_dec_info_t f = {0};
+                esp_audio_simple_dec_get_info(h, &f);
+                if (f.bits_per_sample != 16 || f.channel < 1 || f.channel > 2 || f.sample_rate < 8000) break;
+                if (!info_dita) {
+                    info_dita = true;
+                    ESP_LOGI(TAG, "som: %lu Hz, %d canal(is), %lu kbps", (unsigned long)f.sample_rate, f.channel, (unsigned long)f.bitrate / 1000);
+                }
+                const int16_t *p = (const int16_t *)pcm;
+                size_t fr = o.decoded_size / (2 * f.channel);
+                while (fr) {
+                    size_t us = 0, k = conv(&cv, f.sample_rate, f.channel, p, fr, &us, saida, 256);
+                    p += us * f.channel;
+                    fr -= us;
+                    pcm_escrever(saida, k);
+                    if (!us && !k) break;
+                }
+                tocou = true;
+                g_sit = SIT_OK;
+            } else if (!raw.consumed) break;
+        }
+    }
+}
+
+size_t radio_ler_pcm(uint8_t *d, size_t n)
+{
+    if (!s_pcm) return 0;
+    size_t fr = n / 4, ha = pcm_ha();
+    if (fr > ha) fr = ha;
+    for (size_t i = 0; i < fr; i++) {
+        uint32_t w = s_pcm[s_pcm_l % PCM_N];
+        s_pcm_l++;
+        memcpy(d + i * 4, &w, 4);
+    }
+    return fr * 4;
+}
+
+void radio_estado(char *out, size_t n)
+{
+    snprintf(out, n, "reserva %u%%, %lu kB baixados, %lu cortes, %lu quedas, a tocar há %lld min",
+             (unsigned)(res_ha() * 25 / s_res_n), (unsigned long)s_bytes / 1024,
+             (unsigned long)s_cortes, (unsigned long)s_quedas,
+             s_desde ? (esp_timer_get_time() - s_desde) / 60000000 : 0);
+}
+
+void radio_iniciar(void)
+{
+    esp_mp3_dec_register();
+    esp_aac_dec_register();
+    s_pcm = malloc(PCM_N * 4);
+    // maior só se sobrar memória também para o AAC
+    size_t livre = heap_caps_get_free_size(MALLOC_CAP_8BIT);
+    size_t n = livre > PRECISA_AAC + 12000 + RES_MAX ? RES_MAX : 10240;
+    s_res = malloc(n);
+    s_res_n = n / 4;
+    if (!s_pcm || !s_res) { ESP_LOGE(TAG, "sem memória"); abort(); }
+    ESP_LOGI(TAG, "reserva da rádio %u, memória livre %u", (unsigned)n, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    xTaskCreatePinnedToCore(tarefa_rede, "rede", 4096, NULL, 6, NULL, 1);
+    xTaskCreatePinnedToCore(tarefa_som, "som", 6144, NULL, 5, NULL, 1);
+}

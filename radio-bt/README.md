@@ -1,0 +1,12 @@
+# Teste: web rádio por Bluetooth no rádio do caminhão
+
+Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hotspot do celular e manda o som por Bluetooth (A2DP) ao rádio do caminhão, como se fosse um telefone. Não faz parte das versões publicadas do GuardBox.
+
+- **Rádio de fábrica:** Studio Souto Sertanejo Raiz. Só aceita endereços `http://` (esta ESP32 não tem memória para ligações seguras com o Bluetooth ligado).
+- **Gravar:** `radio-caminhao-teste.bin` no endereço `0x0`. Apaga o programa da ponte (que se pode gravar de novo).
+- **Configurar:** Wi-Fi `GuardBox-Radio`, senha `guardbox1`, página `http://192.168.4.1`. Para voltar à configuração: botão **BOOT** durante 3 s com a placa a funcionar.
+- **Emparelhar:** aparece como **GuardBox Radio**; PIN `0000` se o rádio pedir.
+- **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
+- **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
+
+Testado em simulação (QEMU) com MP3 128 kbps e AAC 64 kbps: só a parte da internet e do som. O Wi-Fi, o Bluetooth e a memória livre com os dois ligados só se confirmam na placa.
