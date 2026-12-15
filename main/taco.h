@@ -23,6 +23,7 @@ typedef struct {
     int32_t  cond_cont;       // condução desde a última pausa válida
     int32_t  seg_atual;       // duração da atividade atual (s)
     bool     split15;         // já fez os primeiros 15 min da pausa repartida
+    bool     pausa_feita;     // a pausa em curso já completou (45 min, ou 30 na 2.ª parte)
     float    km_dia;
     int32_t  lim_dia;         // 9 h ou 10 h (se ainda há extensões)
     int      ext_disp;        // extensões de 10 h disponíveis esta semana (0..2)

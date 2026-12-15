@@ -70,10 +70,11 @@ static bool s_pede_inicio = false;
 static bool s_tem_hora = false;
 static int64_t s_base_utc = 0, s_base_us = 0;
 static bool s_falou_parado = false;
-static bool s_reset_neste_seg = false;
 
 // avisos (bits de s.avisos): já falados nesta jornada/troço
-enum { AV_PAUSA15 = 1, AV_PAUSA = 2, AV_DIA = 4, AV_AMP = 8 };
+// AV_PZ_FEITA: a pausa deste troço já completou (45, ou 15+30). Fica gravado com o resto
+// do estado, para não se perder se a placa desligar a meio da pausa
+enum { AV_PAUSA15 = 1, AV_PAUSA = 2, AV_DIA = 4, AV_AMP = 8, AV_PZ_FEITA = 16 };
 
 // ------------------------------------------------------------------ NVS
 static void guardar(void)
@@ -295,9 +296,12 @@ static void fim_segmento(int64_t agora)
 {
     if (s.atividade == TACO_PAUSA) {
         int32_t seg = (int32_t)(agora - s.inicio_ativ);
-        if (!s_reset_neste_seg && seg >= MINUTOS(15)) s.split15 = 1;
+        if (!(s.avisos & AV_PZ_FEITA) && seg >= MINUTOS(15)) s.split15 = 1;
     }
-    s_reset_neste_seg = false;
+    // sem condução desde a última pausa válida não há 1.ª parte: senão uma pausa antes de
+    // começar a conduzir fazia valer 30 min em vez de 45 mais tarde
+    if (s.cond_cont == 0) s.split15 = 0;
+    s.avisos &= ~AV_PZ_FEITA;
 }
 
 static void mudar(taco_ativ_t a, int64_t agora)
@@ -331,10 +335,10 @@ static void contar(int64_t dt, int64_t agora, float v_kmh)
         case TACO_PAUSA: {
             s.pausa_dia += dt;
             int32_t seg = (int32_t)(agora - s.inicio_ativ);
-            if (!s_reset_neste_seg && s.cond_cont > 0 &&
+            if (!(s.avisos & AV_PZ_FEITA) && s.cond_cont > 0 &&
                 (seg >= MINUTOS(45) || (s.split15 && seg >= MINUTOS(30)))) {
                 pausa_valida();
-                s_reset_neste_seg = true;
+                s.avisos |= AV_PZ_FEITA;
                 audio_falar1("pausa_completa");
             }
             break;
@@ -492,7 +496,9 @@ void taco_info(taco_info_t *o)
     o->pausa_dia = s.pausa_dia;
     o->cond_cont = s.cond_cont;
     o->seg_atual = s.aberta ? (int32_t)(s.ultimo_t - s.inicio_ativ) : (s.fim_anterior ? (int32_t)(s.ultimo_t - s.fim_anterior) : 0);
-    o->split15 = s.split15;
+    o->split15 = s.split15 && s.cond_cont > 0;
+    o->pausa_feita = s.aberta && s.atividade == TACO_PAUSA &&
+                     ((s.avisos & AV_PZ_FEITA) || o->seg_atual >= MINUTOS(45));
     o->km_dia = s.km_dia;
     o->ext_disp = 2 - s.ext_usadas;
     if (o->ext_disp < 0) o->ext_disp = 0;
@@ -542,7 +548,7 @@ void taco_iniciar_jornada(void)
         s.avisos = 0;
         s.atividade = s_parado ? TACO_MARTELO : TACO_CONDUCAO;
         s.inicio_ativ = agora;
-        s_reset_neste_seg = false;
+        s.avisos &= ~AV_PZ_FEITA;
         s_nev = 0;
         ev_add(s.atividade, agora);
         guardar();
@@ -603,7 +609,7 @@ void taco_reabrir_jornada(void)
         s.inicio_ativ = d.fim;
         s.fim_anterior = 0;
         ev_add(TACO_PAUSA, d.fim);
-        s_reset_neste_seg = false;
+        s.avisos &= ~AV_PZ_FEITA;
         guardar();
         ESP_LOGI(TAG, "jornada reaberta");
     }

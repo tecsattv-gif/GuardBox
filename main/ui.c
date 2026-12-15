@@ -329,7 +329,7 @@ static void atualizar_painel(lv_timer_t *t)
         snprintf(buf, sizeof buf, "%ld:%02ld", (long)(seg / 3600), (long)((seg % 3600) / 60));
         lv_label_set_text(s_vel, buf);
         lv_arc_set_value(s_arco, (int32_t)((int64_t)(seg % 3600) * 1000 / 3600));
-        lv_label_set_text(s_pz_sub, "não conta como pausa");
+        lv_label_set_text(s_pz_sub, "não é pausa");
         lv_obj_set_style_text_color(s_pz_tit, cor_pz, 0);
     } else if (g.valid && !sem_dados) {
         snprintf(buf, sizeof buf, "%d", v);
@@ -1137,7 +1137,7 @@ static void atualizar_rodape_pausa(const taco_info_t *t)
     if (s_pz_ativo) {
         s_pz_seg = t->seg_atual;
         s_pz_alvo = t->split15 ? 30 * 60 : 45 * 60;
-        s_pz_feita = t->cond_cont == 0 || t->seg_atual >= 45 * 60;
+        s_pz_feita = t->pausa_feita;
     }
     if (!ver) {
         lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
@@ -1151,7 +1151,7 @@ static void atualizar_rodape_pausa(const taco_info_t *t)
     if (t->atividade == TACO_PAUSA) {
         int32_t alvo = t->split15 ? 30 * 60 : 45 * 60;
         fmt_dur(x, sizeof x, seg);
-        if (t->cond_cont == 0 || seg >= 45 * 60) {
+        if (t->pausa_feita) {
             snprintf(b, sizeof b, "Pausa %s  •  pausa feita: 4h30 livres", x);
             cor = lv_color_hex(0x2F7D4F);
         } else {
