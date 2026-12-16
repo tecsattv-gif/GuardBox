@@ -24,6 +24,8 @@
 #include "audio.h"
 #include "config.h"
 #include "gps.h"
+#include "mov.h"
+#include "ponte.h"
 
 static const char *TAG = "taco";
 
@@ -63,7 +65,7 @@ typedef struct {
 } reg_cab_t;
 
 // detecção de movimento
-static int s_andando_s = 0, s_parado_s = 0;
+static mov_t s_mov;
 static bool s_parado = true;
 static int64_t s_parado_desde = 0;
 static bool s_pede_inicio = false;
@@ -401,9 +403,8 @@ static void tarefa(void *arg)
         bool fresco = g.valid && (us - g.last_update_us) < 3000000;
         float v = fresco ? g.speed_kmh : 0;
 
-        // movimento com histerese (o GPS parado "anda" 1-2 km/h)
-        if (v >= 6) { s_andando_s++; s_parado_s = 0; }
-        else if (v < 3) { s_parado_s++; s_andando_s = 0; }
+        // parado ou a andar: velocidade, deslocamento e tacógrafo (ver mov.h)
+        mov_passo(&s_mov, us / 1000000, fresco, g.lat, g.lon, v, ponte_tacho_atividade_ate(10));
 
         xSemaphoreTake(s_mx, portMAX_DELAY);
         int64_t agora = hora_atual(&g);
@@ -431,8 +432,8 @@ static void tarefa(void *arg)
         if (dt < 0 || dt > 120) dt = 1;   // salto de hora: ignora
         s.ultimo_t = agora;
 
-        bool andar = s_andando_s >= 3;
-        bool parar = s_parado_s >= 10;
+        bool andar = mov_andar(&s_mov);
+        bool parar = mov_parar(&s_mov);
         if (andar && s_parado) { s_parado = false; s_falou_parado = false; }
         if (parar && !s_parado) { s_parado = true; s_parado_desde = agora; }
 

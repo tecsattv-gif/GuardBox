@@ -64,6 +64,8 @@ bool ponte_tacho_minutos(uint16_t did, int *min);
 // Atividade do motorista 1 segundo o tacógrafo: 0 descanso, 1 disponível,
 // 2 trabalho, 3 condução; -1 se não há dados recentes.
 int  ponte_tacho_atividade(void);
+// O mesmo, mas só se o dado chegou há menos de max_s segundos.
+int  ponte_tacho_atividade_ate(int max_s);
 // Pede à ponte, uns segundos depois de arrancar, que se atualize para <tag>
 // (ex.: "v0.8.3"). Enquanto ela se atualiza, os pedidos à internet esperam.
 void ponte_auto_atualizar(const char *tag);

@@ -577,9 +577,11 @@ bool ponte_tacho_minutos(uint16_t did, int *min)
     return true;
 }
 
-int ponte_tacho_atividade(void)
+int ponte_tacho_atividade(void) { return ponte_tacho_atividade_ate(120); }
+
+int ponte_tacho_atividade_ate(int max_s)
 {
     uint8_t v[2];
-    if (ponte_tacho_valor(0xF903, v, sizeof v, 120) < 1) return -1;
+    if (ponte_tacho_valor(0xF903, v, sizeof v, max_s) < 1) return -1;
     return v[0] <= 3 ? v[0] : -1;
 }
