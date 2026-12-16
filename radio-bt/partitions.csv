@@ -1,0 +1,4 @@
+# as definicoes (nvs) ficam depois do programa: gravar o arquivo completo em 0x0 nao as apaga
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  0x180000
+nvs,      data, nvs,     0x200000, 0x6000

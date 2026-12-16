@@ -26,7 +26,8 @@ static const char PAG[] =
 "const q=i=>document.getElementById(i);fetch('/dados').then(r=>r.json()).then(d=>{q('u').value=d.u;q('s').value=d.s;d.w.forEach(n=>{let o=document.createElement('option');o.value=n;q('w').append(o)})});"
 "</script></html>";
 
-static char s_redes[700] = "[]";
+#define REDES_MAX 700
+static char *s_redes;   // só existe no modo de configuração
 
 // registo das ligações, para perceber falhas na placa
 static esp_err_t abriu(httpd_handle_t h, int s)
@@ -50,22 +51,26 @@ static esp_err_t h_pag(httpd_req_t *r)
 
 static esp_err_t h_dados(httpd_req_t *r)
 {
-    static char o[1200];
+    char *o = malloc(1200);
+    if (!o) return httpd_resp_send_500(r);
     char u[330], s[70];
     json_txt(g_cfg.url, u, sizeof u);
     json_txt(g_cfg.ssid, s, sizeof s);
-    snprintf(o, sizeof o, "{\"u\":\"%s\",\"s\":\"%s\",\"w\":%s}", u, s, s_redes);
+    snprintf(o, 1200, "{\"u\":\"%s\",\"s\":\"%s\",\"w\":%s}", u, s, s_redes);
     httpd_resp_set_type(r, "application/json");
-    return httpd_resp_sendstr(r, o);
+    esp_err_t e = httpd_resp_sendstr(r, o);
+    free(o);
+    return e;
 }
 
 static void reiniciar(void *x) { vTaskDelay(pdMS_TO_TICKS(1500)); esp_restart(); }
 
 static esp_err_t h_guardar(httpd_req_t *r)
 {
-    static char c[1400];
+    static char *c;   // fica reservado: a seguir reinicia
     int n = 0;
-    if (r->content_len >= sizeof c) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "grande demais");
+    if (!c && !(c = malloc(1400))) return httpd_resp_send_500(r);
+    if (r->content_len >= 1400) return httpd_resp_send_err(r, HTTPD_400_BAD_REQUEST, "grande demais");
     while (n < (int)r->content_len) {
         int k = httpd_req_recv(r, c + n, r->content_len - n);
         if (k <= 0) return ESP_FAIL;
@@ -92,6 +97,9 @@ static esp_err_t h_guardar(httpd_req_t *r)
 void config_web_iniciar(void)
 {
     // redes à volta, só para ajudar a escrever o nome
+    s_redes = calloc(1, REDES_MAX);
+    if (!s_redes) abort();
+    strcpy(s_redes, "[]");
     esp_wifi_set_mode(WIFI_MODE_APSTA);
     wifi_config_t a = {.ap = {.ssid = AP_NOME, .password = AP_SENHA, .channel = 6, .max_connection = 2, .authmode = WIFI_AUTH_WPA2_PSK}};
     esp_wifi_set_config(WIFI_IF_AP, &a);
@@ -105,10 +113,10 @@ void config_web_iniciar(void)
             for (int i = 0; i < n; i++) {
                 char t[70];
                 if (!json_txt((char *)v[i].ssid, t, sizeof t)) continue;
-                if (k + strlen(t) + 5 > sizeof s_redes) break;
-                k += snprintf(s_redes + k, sizeof s_redes - k, "%s\"%s\"", k > 1 ? "," : "", t);
+                if (k + strlen(t) + 5 > REDES_MAX) break;
+                k += snprintf(s_redes + k, REDES_MAX - k, "%s\"%s\"", k > 1 ? "," : "", t);
             }
-            snprintf(s_redes + k, sizeof s_redes - k, "]");
+            snprintf(s_redes + k, REDES_MAX - k, "]");
         }
         free(v);
     }

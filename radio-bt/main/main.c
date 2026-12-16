@@ -58,9 +58,9 @@ static void ev(void *a, esp_event_base_t b, int32_t id, void *d)
 void app_main(void)
 {
     esp_err_t e = nvs_flash_init();
-    if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
+    if (e != ESP_OK) { nvs_flash_erase(); nvs_flash_init(); }
     bool config = cfg_ler();
-    ESP_LOGI(TAG, "versão 0.1.3, motivo do arranque %d, modo %s", esp_reset_reason(), config ? "configuração" : "rádio");
+    ESP_LOGI(TAG, "versão 0.1.4, motivo do arranque %d, modo %s", esp_reset_reason(), config ? "configuração" : "rádio");
     gpio_config_t g = {.pin_bit_mask = 1ULL << BOTAO, .mode = GPIO_MODE_INPUT, .pull_up_en = 1};
     gpio_config(&g);
 

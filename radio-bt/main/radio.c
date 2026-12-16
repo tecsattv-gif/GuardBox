@@ -286,7 +286,7 @@ void radio_iniciar(void)
     s_pcm = malloc(PCM_N * 4);
     // maior só se sobrar memória também para o AAC
     size_t livre = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-    size_t n = livre > PRECISA_AAC + 12000 + RES_MAX ? RES_MAX : 10240;
+    size_t n = livre > PRECISA_AAC + 12000 + RES_MAX ? RES_MAX : 16384;
     s_res = malloc(n);
     s_res_n = n / 4;
     if (!s_pcm || !s_res) { ESP_LOGE(TAG, "sem memória"); abort(); }
