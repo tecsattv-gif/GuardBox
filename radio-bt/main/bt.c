@@ -1,6 +1,5 @@
 // Bluetooth clássico: apresenta-se ao rádio do caminhão como um telefone e manda-lhe som (A2DP).
 #include "comum.h"
-#include "util.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,16 +13,10 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #define TAG "bt"
 
-typedef struct { uint8_t bda[6]; char nome[40]; int rssi; bool som; } ap_t;
-static ap_t s_ap[16];
-static int s_nap;
-static SemaphoreHandle_t s_mx;
-static bool s_procurar;
 static volatile bool s_lig, s_a_ligar, s_guardar;
 static volatile int64_t s_lig_em, s_tent_em, s_parou_em, s_pedido_em;
 static int16_t s_seno[50];
@@ -106,39 +99,9 @@ static void tg_cb(esp_avrc_tg_cb_event_t ev, esp_avrc_tg_cb_param_t *p)
 
 static void ct_cb(esp_avrc_ct_cb_event_t ev, esp_avrc_ct_cb_param_t *p) { (void)ev; (void)p; }
 
-static void visto(esp_bt_gap_cb_param_t *p)
-{
-    ap_t a = {.rssi = -127};
-    memcpy(a.bda, p->disc_res.bda, 6);
-    for (int i = 0; i < p->disc_res.num_prop; i++) {
-        esp_bt_gap_dev_prop_t *q = &p->disc_res.prop[i];
-        if (q->type == ESP_BT_GAP_DEV_PROP_RSSI) a.rssi = *(int8_t *)q->val;
-        else if (q->type == ESP_BT_GAP_DEV_PROP_COD) {
-            uint32_t c = *(uint32_t *)q->val;
-            a.som = esp_bt_gap_get_cod_major_dev(c) == ESP_BT_COD_MAJOR_DEV_AV || (esp_bt_gap_get_cod_srvc(c) & ESP_BT_COD_SRVC_RENDERING);
-        } else if (q->type == ESP_BT_GAP_DEV_PROP_BDNAME && q->len > 0) {
-            int n = q->len < (int)sizeof a.nome - 1 ? q->len : (int)sizeof a.nome - 1;
-            memcpy(a.nome, q->val, n);
-        } else if (q->type == ESP_BT_GAP_DEV_PROP_EIR && !a.nome[0]) {
-            uint8_t n = 0, *t = esp_bt_gap_resolve_eir_data(q->val, ESP_BT_EIR_TYPE_CMPL_LOCAL_NAME, &n);
-            if (!t) t = esp_bt_gap_resolve_eir_data(q->val, ESP_BT_EIR_TYPE_SHORT_LOCAL_NAME, &n);
-            if (t) { if (n > sizeof a.nome - 1) n = sizeof a.nome - 1; memcpy(a.nome, t, n); }
-        }
-    }
-    xSemaphoreTake(s_mx, portMAX_DELAY);
-    int i = 0;
-    while (i < s_nap && memcmp(s_ap[i].bda, a.bda, 6)) i++;
-    if (i < 16) {
-        if (i == s_nap) { s_ap[i] = a; s_nap++; ESP_LOGI(TAG, "visto: %s (%d dBm)", a.nome[0] ? a.nome : "sem nome", a.rssi); }
-        else { s_ap[i].rssi = a.rssi; s_ap[i].som |= a.som; if (a.nome[0]) strcpy(s_ap[i].nome, a.nome); }
-    }
-    xSemaphoreGive(s_mx);
-}
-
 static void gap_cb(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
 {
     switch (ev) {
-    case ESP_BT_GAP_DISC_RES_EVT: visto(p); break;
     case ESP_BT_GAP_AUTH_CMPL_EVT:
         if (p->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS) ESP_LOGI(TAG, "emparelhado com %s", (char *)p->auth_cmpl.device_name);
         else ESP_LOGW(TAG, "emparelhamento falhou (%d)", p->auth_cmpl.stat);
@@ -164,11 +127,6 @@ static void tarefa(void *x)
         vTaskDelay(pdMS_TO_TICKS(1000));
         int64_t a = esp_timer_get_time();
         if (s_guardar) { s_guardar = false; cfg_guardar(); }
-        if (s_procurar) {
-            static int64_t ult = -20000000;
-            if (a - ult > 14000000) { ult = a; esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, 8, 0); }
-            continue;
-        }
         if (s_lig) {
             // pede para tocar; se o rádio parou (mudou de fonte), espera 15 s antes de tentar outra vez
             if (!g_tocando && a - s_lig_em > 2000000 && a - s_pedido_em > 3000000 && (!s_parou_em || a - s_parou_em > 15000000)) {
@@ -187,24 +145,8 @@ static void tarefa(void *x)
     }
 }
 
-size_t bt_lista_json(char *o, size_t max)
+void bt_iniciar(void)
 {
-    size_t k = snprintf(o, max, "[");
-    xSemaphoreTake(s_mx, portMAX_DELAY);
-    for (int i = 0; i < s_nap && k + 150 < max; i++) {
-        char n[84];
-        json_txt(s_ap[i].nome, n, sizeof n);
-        k += snprintf(o + k, max - k, "%s{\"m\":\"" ESP_BD_ADDR_STR "\",\"n\":\"%s\",\"r\":%d,\"s\":%d}", i ? "," : "",
-                      ESP_BD_ADDR_HEX(s_ap[i].bda), n, s_ap[i].rssi, s_ap[i].som);
-    }
-    xSemaphoreGive(s_mx);
-    return k + snprintf(o + k, max - k, "]");
-}
-
-void bt_iniciar(bool procurar)
-{
-    s_procurar = procurar;
-    s_mx = xSemaphoreCreateMutex();
     for (int i = 0; i < 50; i++) s_seno[i] = (int16_t)(5000 * sinf(6.2831853f * i / 50));
     esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
     esp_bt_controller_config_t c = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
@@ -223,7 +165,7 @@ void bt_iniciar(bool procurar)
     esp_bt_gap_set_security_param(sp, &io, sizeof(uint8_t));
     esp_bt_pin_code_t pin = {0};
     esp_bt_gap_set_pin(ESP_BT_PIN_TYPE_VARIABLE, 0, pin);
-    if (!procurar) {
+    {
         esp_avrc_ct_init();
         esp_avrc_ct_register_callback(ct_cb);
         esp_avrc_tg_init();

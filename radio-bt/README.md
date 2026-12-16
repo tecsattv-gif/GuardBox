@@ -9,4 +9,6 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
 
+**0.1.1:** a página de configuração dava "ligação reposta"; agora o Bluetooth fica desligado enquanto se configura e a página aceita pedidos maiores do navegador. O emparelhamento faz-se sempre pelo menu do rádio do caminhão.
+
 Testado em simulação (QEMU) com MP3 128 kbps e AAC 64 kbps: só a parte da internet e do som. O Wi-Fi, o Bluetooth e a memória livre com os dois ligados só se confirmam na placa.

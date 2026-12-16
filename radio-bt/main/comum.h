@@ -24,8 +24,7 @@ extern volatile bool g_wifi;      // com IP
 extern volatile bool g_tocando;   // o rádio do caminhão está a receber som
 
 // bt.c
-void bt_iniciar(bool procurar);   // procurar = modo de configuração (só lista aparelhos)
-size_t bt_lista_json(char *out, size_t max);
+void bt_iniciar(void);
 bool bt_ligado(void);
 // radio.c
 void radio_iniciar(void);
