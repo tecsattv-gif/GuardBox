@@ -25,6 +25,8 @@ extern volatile bool g_tocando;   // o rádio do caminhão está a receber som
 
 // bt.c
 void bt_iniciar(void);
+bool bt_escolher(int n);   // ligar ao aparelho n da procura
+void bt_esquecer(void);
 bool bt_ligado(void);
 // radio.c
 void radio_iniciar(void);
@@ -32,3 +34,5 @@ size_t radio_ler_pcm(uint8_t *d, size_t n);   // 44100 Hz, estéreo, 16 bits
 void radio_estado(char *out, size_t n);
 // config_web.c
 void config_web_iniciar(void);
+// serie.c
+void serie_iniciar(bool config);

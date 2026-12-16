@@ -130,3 +130,10 @@ size_t json_txt(const char *in, char *out, size_t max)
     out[k] = 0;
     return k;
 }
+
+bool nome_de_radio(const char *n)
+{
+    static const char *v[] = {"pioneer", "SPH-", "DEH-", "MVH-", "AVH-", "DMH-", "FH-X"};
+    for (size_t i = 0; i < sizeof v / sizeof *v; i++) if (strcasestr(n, v[i])) return true;
+    return false;
+}

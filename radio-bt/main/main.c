@@ -60,7 +60,7 @@ void app_main(void)
     esp_err_t e = nvs_flash_init();
     if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); nvs_flash_init(); }
     bool config = cfg_ler();
-    ESP_LOGI(TAG, "versão 0.1.1, motivo do arranque %d, modo %s", esp_reset_reason(), config ? "configuração" : "rádio");
+    ESP_LOGI(TAG, "versão 0.1.3, motivo do arranque %d, modo %s", esp_reset_reason(), config ? "configuração" : "rádio");
     gpio_config_t g = {.pin_bit_mask = 1ULL << BOTAO, .mode = GPIO_MODE_INPUT, .pull_up_en = 1};
     gpio_config(&g);
 
@@ -88,6 +88,8 @@ void app_main(void)
     }
     // na configuração o Bluetooth fica desligado: partilha a antena com o Wi-Fi e atrapalhava a página
     if (!config) { bt_iniciar(); radio_iniciar(); }
+
+    serie_iniciar(config);
 
     int seg = 0, premido = 0, tent = 9;
     while (true) {

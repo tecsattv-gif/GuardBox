@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -27,8 +28,22 @@ static const char PAG[] =
 
 static char s_redes[700] = "[]";
 
+// registo das ligações, para perceber falhas na placa
+static esp_err_t abriu(httpd_handle_t h, int s)
+{
+    ESP_LOGI("pagina", "ligação %d aberta (memória %u)", s, (unsigned)esp_get_free_heap_size());
+    return ESP_OK;
+}
+
+static void fechou(httpd_handle_t h, int s)
+{
+    ESP_LOGI("pagina", "ligação %d fechada", s);
+    close(s);
+}
+
 static esp_err_t h_pag(httpd_req_t *r)
 {
+    ESP_LOGI("pagina", "pedido da página");
     httpd_resp_set_type(r, "text/html; charset=utf-8");
     return httpd_resp_send(r, PAG, HTTPD_RESP_USE_STRLEN);
 }
@@ -102,6 +117,8 @@ void config_web_iniciar(void)
     c.stack_size = 6144;
     c.max_open_sockets = 4;
     c.lru_purge_enable = true;
+    c.open_fn = abriu;
+    c.close_fn = fechou;
     c.recv_wait_timeout = c.send_wait_timeout = 15;
     ESP_ERROR_CHECK(httpd_start(&h, &c));
     const httpd_uri_t us[] = {

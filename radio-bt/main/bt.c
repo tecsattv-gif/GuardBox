@@ -1,5 +1,6 @@
 // Bluetooth clássico: apresenta-se ao rádio do caminhão como um telefone e manda-lhe som (A2DP).
 #include "comum.h"
+#include "util.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -20,6 +21,16 @@
 static volatile bool s_lig, s_a_ligar, s_guardar;
 static volatile int64_t s_lig_em, s_tent_em, s_parou_em, s_pedido_em;
 static int16_t s_seno[50];
+
+// Procura: alguns rádios (Pioneer) não procuram telefones, é preciso ir ter com eles.
+typedef struct { uint8_t bda[6]; char nome[40]; int rssi; bool som, pedido; } ap_t;
+static ap_t s_ap[16];
+static volatile int s_nap;
+static volatile bool s_busca;         // procura a decorrer
+static uint8_t s_alvo[6];             // a quem ligar
+static volatile bool s_tem_alvo;
+static volatile int s_falhas;
+static volatile int64_t s_busca_fim;
 
 bool bt_ligado(void) { return s_lig; }
 
@@ -59,6 +70,9 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
         if (e == ESP_A2D_CONNECTION_STATE_CONNECTED) {
             ESP_LOGI(TAG, "LIGADO ao rádio " ESP_BD_ADDR_STR, ESP_BD_ADDR_HEX(p->conn_stat.remote_bda));
             s_lig = true;
+            s_falhas = 0;
+            memcpy(s_alvo, p->conn_stat.remote_bda, 6);
+            s_tem_alvo = true;
             s_a_ligar = false;
             s_lig_em = esp_timer_get_time();
             s_parou_em = 0;
@@ -69,6 +83,7 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
             }
         } else if (e == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
             ESP_LOGW(TAG, "desligado do rádio do caminhão");
+            if (!s_lig) s_falhas++;
             s_lig = s_a_ligar = false;
             g_tocando = false;
             s_tent_em = esp_timer_get_time();
@@ -99,9 +114,74 @@ static void tg_cb(esp_avrc_tg_cb_event_t ev, esp_avrc_tg_cb_param_t *p)
 
 static void ct_cb(esp_avrc_ct_cb_event_t ev, esp_avrc_ct_cb_param_t *p) { (void)ev; (void)p; }
 
+static void visto(esp_bt_gap_cb_param_t *p)   // corre sempre na mesma tarefa (BTC)
+{
+    ap_t a = {.rssi = -127};
+    memcpy(a.bda, p->disc_res.bda, 6);
+    for (int i = 0; i < p->disc_res.num_prop; i++) {
+        esp_bt_gap_dev_prop_t *q = &p->disc_res.prop[i];
+        if (q->type == ESP_BT_GAP_DEV_PROP_RSSI) a.rssi = *(int8_t *)q->val;
+        else if (q->type == ESP_BT_GAP_DEV_PROP_COD) {
+            uint32_t c;
+            memcpy(&c, q->val, 4);
+            a.som = esp_bt_gap_get_cod_major_dev(c) == ESP_BT_COD_MAJOR_DEV_AV || (esp_bt_gap_get_cod_srvc(c) & ESP_BT_COD_SRVC_RENDERING);
+        } else if (q->type == ESP_BT_GAP_DEV_PROP_BDNAME && q->len > 0) {
+            int n = q->len < (int)sizeof a.nome - 1 ? q->len : (int)sizeof a.nome - 1;
+            memcpy(a.nome, q->val, n);
+        } else if (q->type == ESP_BT_GAP_DEV_PROP_EIR && !a.nome[0]) {
+            uint8_t n = 0, *t = esp_bt_gap_resolve_eir_data(q->val, ESP_BT_EIR_TYPE_CMPL_LOCAL_NAME, &n);
+            if (!t) t = esp_bt_gap_resolve_eir_data(q->val, ESP_BT_EIR_TYPE_SHORT_LOCAL_NAME, &n);
+            if (t) { if (n > sizeof a.nome - 1) n = sizeof a.nome - 1; memcpy(a.nome, t, n); }
+        }
+    }
+    int i = 0;
+    while (i < s_nap && memcmp(s_ap[i].bda, a.bda, 6)) i++;
+    if (i >= 16) return;
+    if (i == s_nap) {
+        s_ap[i] = a;
+        s_nap = i + 1;
+        ESP_LOGI(TAG, "visto %d: %s (%d dBm)%s", i + 1, a.nome[0] ? a.nome : "sem nome", a.rssi, a.som ? " [som]" : "");
+    } else {
+        if (a.rssi > -127) s_ap[i].rssi = a.rssi;
+        s_ap[i].som |= a.som;
+        if (a.nome[0]) strcpy(s_ap[i].nome, a.nome);
+    }
+}
+
+bool bt_escolher(int n)   // número mostrado na procura
+{
+    if (n < 1 || n > s_nap) return false;
+    esp_bt_gap_cancel_discovery();
+    memcpy(s_alvo, s_ap[n - 1].bda, 6);
+    s_falhas = 0;
+    s_tent_em = 0;
+    s_a_ligar = false;
+    s_tem_alvo = true;
+    return true;
+}
+
+void bt_esquecer(void)
+{
+    esp_bt_gap_remove_bond_device(g_cfg.bda);
+    s_tem_alvo = false;
+    s_nap = 0;
+}
+
 static void gap_cb(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
 {
     switch (ev) {
+    case ESP_BT_GAP_DISC_RES_EVT: visto(p); break;
+    case ESP_BT_GAP_DISC_STATE_CHANGED_EVT:
+        if (p->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STOPPED) { s_busca = false; s_busca_fim = esp_timer_get_time(); }
+        break;
+    case ESP_BT_GAP_READ_REMOTE_NAME_EVT:
+        if (p->read_rmt_name.stat == ESP_BT_STATUS_SUCCESS)
+            for (int i = 0; i < s_nap; i++)
+                if (!memcmp(s_ap[i].bda, p->read_rmt_name.bda, 6)) {
+                    snprintf(s_ap[i].nome, sizeof s_ap[i].nome, "%.39s", (char *)p->read_rmt_name.rmt_name);
+                    ESP_LOGI(TAG, "o aparelho %d chama-se %s", i + 1, s_ap[i].nome);
+                }
+        break;
     case ESP_BT_GAP_AUTH_CMPL_EVT:
         if (p->auth_cmpl.stat == ESP_BT_STATUS_SUCCESS) ESP_LOGI(TAG, "emparelhado com %s", (char *)p->auth_cmpl.device_name);
         else ESP_LOGW(TAG, "emparelhamento falhou (%d)", p->auth_cmpl.stat);
@@ -114,11 +194,40 @@ static void gap_cb(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
         break;
     }
     case ESP_BT_GAP_CFM_REQ_EVT:
-        ESP_LOGI(TAG, "código mostrado no rádio: %06lu (aceite; confirme no rádio)", (unsigned long)p->cfm_req.num_val);
+        ESP_LOGI(TAG, "CÓDIGO %06lu: escolha Y (sim) no rádio do caminhão", (unsigned long)p->cfm_req.num_val);
         esp_bt_gap_ssp_confirm_reply(p->cfm_req.bda, true);
         break;
     default: break;
     }
+}
+
+// sem rádio conhecido: procura 10 s, pede os nomes que faltam e liga ao Pioneer mais próximo
+static void procurar(int64_t a)
+{
+    if (s_busca) return;
+    if (!s_nap || a - s_busca_fim > 8000000) {
+        ESP_LOGI(TAG, "a procurar o rádio do caminhão...");
+        for (int i = 0; i < s_nap; i++) s_ap[i].pedido = false;
+        s_busca = true;
+        if (esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, 8, 0) != ESP_OK) s_busca = false;
+        return;
+    }
+    int m = -1;
+    for (int i = 0; i < s_nap; i++) {
+        if (nome_de_radio(s_ap[i].nome) && (m < 0 || s_ap[i].rssi > s_ap[m].rssi)) m = i;
+    }
+    if (m >= 0) {
+        ESP_LOGI(TAG, "encontrei %s", s_ap[m].nome);
+        bt_escolher(m + 1);
+        return;
+    }
+    for (int i = 0; i < s_nap; i++)
+        if (s_ap[i].som && !s_ap[i].nome[0] && !s_ap[i].pedido) {
+            s_ap[i].pedido = true;
+            esp_bt_gap_read_remote_name(s_ap[i].bda);
+            s_busca_fim = a;   // dá tempo à resposta
+            return;
+        }
 }
 
 static void tarefa(void *x)
@@ -133,13 +242,20 @@ static void tarefa(void *x)
                 s_pedido_em = a;
                 esp_a2d_media_ctrl(ESP_A2D_MEDIA_CTRL_CHECK_SRC_RDY);
             }
-        } else if (g_cfg.tem_bda) {
-            if (s_a_ligar && a - s_tent_em > 30000000) s_a_ligar = false;
-            if (!s_a_ligar && a - s_tent_em > 10000000) {
+        } else if (!s_tem_alvo) {
+            procurar(a);
+        } else if (s_falhas >= 4 && !g_cfg.tem_bda) {   // não deu: procurar de novo
+            ESP_LOGW(TAG, "esse aparelho não aceitou; a procurar outra vez");
+            s_tem_alvo = false;
+            s_falhas = 0;
+            s_nap = 0;
+        } else {
+            if (s_a_ligar && a - s_tent_em > 45000000) s_a_ligar = false;
+            if (!s_a_ligar && (!s_tent_em || a - s_tent_em > 6000000)) {
                 s_tent_em = a;
                 s_a_ligar = true;
                 ESP_LOGI(TAG, "a ligar ao rádio do caminhão...");
-                esp_a2d_source_connect(g_cfg.bda);
+                esp_a2d_source_connect(s_alvo);
             }
         }
     }
@@ -148,6 +264,7 @@ static void tarefa(void *x)
 void bt_iniciar(void)
 {
     for (int i = 0; i < 50; i++) s_seno[i] = (int16_t)(5000 * sinf(6.2831853f * i / 50));
+    if (g_cfg.tem_bda) { memcpy(s_alvo, g_cfg.bda, 6); s_tem_alvo = true; }
     esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
     esp_bt_controller_config_t c = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_bt_controller_init(&c));

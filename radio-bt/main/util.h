@@ -17,4 +17,5 @@ size_t conv(conv_t *c, int taxa, int canais, const int16_t *in, size_t frames,
             size_t *usados, int16_t *out, size_t max_frames);
 
 void form_campo(const char *corpo, const char *nome, char *out, size_t max);
+bool nome_de_radio(const char *nome);   // rádios que esperam que o telefone os procure (Pioneer)
 size_t json_txt(const char *in, char *out, size_t max);
