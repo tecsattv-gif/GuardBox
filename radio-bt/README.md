@@ -10,6 +10,8 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
 
+**0.1.5:** memória para rádios AAC/AAC+: o Bluetooth só reserva as partes que usa (menos ~28 kB fixos) e a reserva da rádio é criada depois do descodificador. Testado em simulação com AAC-LC 64 kbps; falta confirmar na placa com AAC+. Continua só com `http://`.
+
 **0.1.4:** o som cortava por falta de memória. O Bluetooth do ESP-IDF reservava 4112 bytes por pacote de som; com `patches/bt-a2dp-memoria.patch` (aplicar com `git apply` na pasta do ESP-IDF 5.5.4 antes de compilar) reserva só o tamanho do pacote. O som vai a 240 kbps em vez de 328, para deixar antena ao Wi-Fi. As definições passaram para `0x200000`: gravar o arquivo completo em `0x0` já não apaga o Wi-Fi nem o emparelhamento (ao passar para esta versão é preciso configurar uma última vez).
 
 **0.1.3:** procura e liga ao rádio do caminhão. O Pioneer SPH-20DAB não procura aparelhos: espera que o telefone o escolha e pede **Y** para confirmar o código. A ESP32 liga sozinha ao Pioneer mais próximo; outro aparelho escolhe-se na consola com `bt NÚMERO`. Para atualizar sem perder o Wi-Fi guardado, gravar só o programa no endereço `0x10000`.

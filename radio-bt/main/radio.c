@@ -18,11 +18,13 @@
 #include "esp_audio_simple_dec.h"
 
 #define TAG "radio"
-#define PCM_N   2304    // som pronto para o Bluetooth, em quadros estéreo (52 ms)
-#define RES_MAX 24576   // reserva da rádio (som comprimido)
+#define PCM_N   2048    // som pronto para o Bluetooth, em quadros estéreo (46 ms)
+// reserva da rádio (som comprimido), criada depois do descodificador
+#define RES_MP3 16384   // 1 s a 128 kbps
+#define RES_AAC 8192    // 2 s a 32 kbps, 1 s a 64 kbps
 // memória livre exigida antes de abrir cada descodificador (medido em simulação, com folga para o Wi-Fi)
 #define PRECISA_MP3 42000
-#define PRECISA_AAC 75000
+#define PRECISA_AAC 78000   // ~61 kB do descodificador + 8 kB da reserva + folga
 
 
 // Reserva da rádio (som ainda comprimido), em palavras de 32 bits.
@@ -159,6 +161,8 @@ static void tarefa_rede(void *x)
             int n = recv(s, b, sizeof b, 0);
             if (n <= 0) { ESP_LOGW(TAG, "a ligação à rádio caiu (%d)", n < 0 ? errno : 0); s_quedas++; break; }
             s_bytes += n;
+            for (int i = 0; i < 100 && !s_res; i++) vTaskDelay(pdMS_TO_TICKS(50));   // o descodificador abre primeiro
+            if (!s_res) break;
             res_escrever(b, n);
         }
         close(s);
@@ -197,6 +201,15 @@ static void tarefa_som(void *x)
             if (s_codec == C_OUTRO || !pcm) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
             h = abrir_dec(s_codec);
             if (!h) { g_sit = SIT_ERRO_SOM; vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
+            if (!s_res) {
+                size_t r = s_codec == C_AAC ? RES_AAC : RES_MP3;
+                uint32_t *m = malloc(r);
+                if (!m) { r = 4096; m = malloc(r); }
+                if (!m) { esp_audio_simple_dec_close(h); h = NULL; g_sit = SIT_ERRO_SOM; vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
+                s_res_n = r / 4;
+                s_res = m;
+                ESP_LOGI(TAG, "descodificador aberto, reserva %u, memória livre %u", (unsigned)r, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+            }
         }
         if (encher) {   // junta som antes de começar (ou depois de um corte)
             if (res_ha() < s_res_n * 3) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
@@ -274,7 +287,7 @@ size_t radio_ler_pcm(uint8_t *d, size_t n)
 void radio_estado(char *out, size_t n)
 {
     snprintf(out, n, "reserva %u%%, %lu kB baixados, %lu cortes, %lu quedas, a tocar há %lld min",
-             (unsigned)(res_ha() * 25 / s_res_n), (unsigned long)s_bytes / 1024,
+             s_res ? (unsigned)(res_ha() * 25 / s_res_n) : 0, (unsigned long)s_bytes / 1024,
              (unsigned long)s_cortes, (unsigned long)s_quedas,
              s_desde ? (esp_timer_get_time() - s_desde) / 60000000 : 0);
 }
@@ -284,13 +297,8 @@ void radio_iniciar(void)
     esp_mp3_dec_register();
     esp_aac_dec_register();
     s_pcm = malloc(PCM_N * 4);
-    // maior só se sobrar memória também para o AAC
-    size_t livre = heap_caps_get_free_size(MALLOC_CAP_8BIT);
-    size_t n = livre > PRECISA_AAC + 12000 + RES_MAX ? RES_MAX : 16384;
-    s_res = malloc(n);
-    s_res_n = n / 4;
-    if (!s_pcm || !s_res) { ESP_LOGE(TAG, "sem memória"); abort(); }
-    ESP_LOGI(TAG, "reserva da rádio %u, memória livre %u", (unsigned)n, (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
+    if (!s_pcm) { ESP_LOGE(TAG, "sem memória"); abort(); }
+    ESP_LOGI(TAG, "memória livre %u", (unsigned)heap_caps_get_free_size(MALLOC_CAP_8BIT));
     xTaskCreatePinnedToCore(tarefa_rede, "rede", 4096, NULL, 6, NULL, 1);
     xTaskCreatePinnedToCore(tarefa_som, "som", 6144, NULL, 5, NULL, 1);
 }
