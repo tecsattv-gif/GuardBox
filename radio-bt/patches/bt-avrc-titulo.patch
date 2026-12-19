@@ -26,7 +26,7 @@ index 434dfa8b..ad33c387 100644
              if (p_vendor->vendor_len != AVRC_GET_CAPABILITIES_CMD_SIZE) {
                  p_rc_rsp->get_caps.status = AVRC_STS_INTERNAL_ERR;
 diff --git a/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c b/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
-index 95279b4e..ad84e88b 100644
+index 95279b4e..1db791c5 100644
 --- a/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
 +++ b/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
 @@ -13,6 +13,7 @@
@@ -55,6 +55,15 @@ index 95279b4e..ad84e88b 100644
  static void handle_rc_connect (tBTA_AV_RC_OPEN *p_rc_open);
  static void handle_rc_disconnect (tBTA_AV_RC_CLOSE *p_rc_close);
  static void handle_rc_passthrough_rsp ( tBTA_AV_REMOTE_RSP *p_remote_rsp);
+@@ -77,7 +89,7 @@ const static uint16_t cs_psth_dft_supported_cmd[8] = {0};
+ static uint16_t s_psth_supported_cmd[8];
+ 
+ const static uint16_t cs_rn_allowed_evt = \
+-        0x2000; /* bit mask: 0=rsvd, 1=play_status, 2=track_chg, 3=reached_end,
++        0x2006; /* GuardBox: + play_status, track_chg. bit mask: 0=rsvd, 1=play_status, 2=track_chg, 3=reached_end,
+                              4=reached_start, 5=pos_chg, 6=batt_status, 7=sys_status_chg,
+                              8=player_app_setting, 9=now_playing_content, 10=avail_players, 11=addressed_player,
+                              12=UID, 13=volume_chg */
 @@ -809,6 +821,13 @@ static void btc_rc_upstreams_evt(UINT16 event, tAVRC_COMMAND *pavrc_cmd, UINT8 c
      BTC_TRACE_EVENT("%s pdu: 0x%x handle: 0x%x ctype:%x label:%x", __FUNCTION__,
                      pavrc_cmd->pdu, btc_rc_cb.rc_handle, ctype, label);
@@ -138,3 +147,17 @@ index 95279b4e..ad84e88b 100644
      case AVRC_PDU_LIST_PLAYER_APP_VALUES:
      case AVRC_PDU_GET_CUR_PLAYER_APP_VALUE:
      case AVRC_PDU_GET_PLAYER_APP_ATTR_TEXT:
+@@ -1629,6 +1701,13 @@ static void btc_avrc_tg_send_rn_rsp(esp_avrc_rn_event_ids_t event_id, esp_avrc_r
+     case ESP_AVRC_RN_VOLUME_CHANGE:
+         avrc_rsp.reg_notif.param.volume = param->volume;
+         break;
++    /* GuardBox: faixa nova e estado de reprodução */
++    case ESP_AVRC_RN_TRACK_CHANGE:
++        memcpy(avrc_rsp.reg_notif.param.track, param->elm_id, 8);
++        break;
++    case ESP_AVRC_RN_PLAY_STATUS_CHANGE:
++        avrc_rsp.reg_notif.param.play_status = param->playback;
++        break;
+     // todo: implement other event notifications
+     default:
+         BTC_TRACE_WARNING("%s : Unhandled event ID : 0x%x", __FUNCTION__, event_id);

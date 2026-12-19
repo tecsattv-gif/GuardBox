@@ -17,6 +17,8 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
 
+**0.2.5:** o comando `avrcp` mostrou `[30 10(3) 11 30]`: o Pioneer pergunta que avisos a placa dá (10(3)), a resposta vinha vazia e por isso nunca pedia o título. O ESP-IDF só deixava dar avisos de volume; o patch passa a permitir "faixa nova" e "estado de reprodução" e a enviá-los.
+
 **0.2.4:** a 0.2.1 gastava memória demais com rádios de 120 kbps: ao fim de 2 min o Bluetooth ficava sem memória ("malloc failed", som a falhar). Janela TCP 8640 (entre a 0.2.0 e a 0.2.1). Comando `avrcp` na consola: mostra tudo o que o rádio do caminhão pediu desde que ligou (10(n) = capacidades, 31(n) = avisos, 20 = título, 30 = estado), para descobrir porque o Pioneer mostra "NO TITLE".
 
 **0.2.3:** o Pioneer mostrava "NO TITLE": pedia GetPlayStatus (0x30) e ListPlayerAppAttr (0x11), e com a recusa do 0x11 não chegava a pedir o título. Agora responde ao 0x11 (lista vazia) e ao InformDisplayCharset; o registo série mostra "avrcp: o radio pediu 0x.." e "o rádio pediu avisos do tipo ..".

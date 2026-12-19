@@ -328,7 +328,7 @@ void bt_iniciar(void)
         esp_avrc_rn_evt_cap_mask_t ev = {0};
         esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &ev, ESP_AVRC_RN_TRACK_CHANGE);
         esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &ev, ESP_AVRC_RN_PLAY_STATUS_CHANGE);
-        esp_avrc_tg_set_rn_evt_cap(&ev);
+        if (esp_avrc_tg_set_rn_evt_cap(&ev) != ESP_OK) ESP_LOGW(TAG, "avisos de faixa nova recusados (falta o patch bt-avrc-titulo?)");
         esp_a2d_register_callback(a2d_cb);
         esp_a2d_source_register_data_callback(dar_som);
         ESP_ERROR_CHECK(esp_a2d_source_init());
