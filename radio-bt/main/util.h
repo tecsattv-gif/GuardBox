@@ -8,7 +8,7 @@ typedef struct { char host[100], porta[6], cam[160]; } url_t;
 bool url_ler(const char *u, url_t *o);               // só http://
 
 typedef enum { C_OUTRO, C_MP3, C_AAC, C_TEXTO } codec_t;   // C_TEXTO: página ou lista .pls/.m3u
-typedef struct { int codigo; codec_t codec; char local[200]; } resp_t;
+typedef struct { int codigo; codec_t codec; int metaint; char local[200]; } resp_t;
 void resp_ler(char *cab, resp_t *r);                 // cabeçalho HTTP ou "ICY 200 OK"
 
 // conversão para 44100 Hz estéreo (interpolação linear, contínua entre blocos)
@@ -43,3 +43,13 @@ typedef struct {
 } lparse_t;
 void lparse_ini(lparse_t *p, radio_cb cb, void *ctx);
 void lparse_dar(lparse_t *p, const char *d, size_t n);
+
+// Nome da música (metadados ICY): tira os blocos de texto do meio do som.
+typedef struct {
+    int metaint, conta;     // bytes de som entre blocos; quantos faltam até ao próximo bloco
+    int falta, nmeta;       // bytes do bloco ainda por ler; guardados
+    bool em_bloco, novo;
+    char meta[256], titulo[96];
+} icy_t;
+void icy_ini(icy_t *c, int metaint);
+size_t icy_filtrar(icy_t *c, uint8_t *b, size_t n);   // devolve quantos bytes de som ficaram em b

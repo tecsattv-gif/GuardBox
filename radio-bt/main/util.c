@@ -48,6 +48,8 @@ void resp_ler(char *cab, resp_t *r)
             if (strcasestr(d, "mpegurl") || !strncasecmp(d, "text/", 5)) r->codec = C_TEXTO;
             else if (strcasestr(d, "mpeg") || strcasestr(d, "mp3")) r->codec = C_MP3;
             else if (strcasestr(d, "aac")) r->codec = C_AAC;
+        } else if (!strcasecmp(v, "icy-metaint")) {
+            r->metaint = atoi(d);
         } else if (!strcasecmp(v, "location")) {
             snprintf(r->local, sizeof r->local, "%s", d);
         }
@@ -305,4 +307,51 @@ void lparse_dar(lparse_t *p, const char *d, size_t n)
             for (int j = 0; j < k; j++) lp_dentro(p, o[j]);
         }
     }
+}
+
+// ------------------------------------------------------------ metadados ICY
+void icy_ini(icy_t *c, int metaint)
+{
+    memset(c, 0, sizeof *c);
+    c->metaint = metaint > 0 && metaint < 65536 ? metaint : 0;
+    c->conta = c->metaint;
+}
+
+static void icy_bloco(icy_t *c)
+{
+    c->meta[c->nmeta] = 0;
+    const char *a = strstr(c->meta, "StreamTitle='");
+    if (!a) return;
+    a += 13;
+    const char *f = strstr(a, "';");
+    if (!f) f = strrchr(a, '\'');
+    if (!f) f = a + strlen(a);
+    char t[sizeof c->titulo];
+    size_t n = f - a;
+    if (n >= sizeof t) { n = sizeof t - 1; while (n && ((unsigned char)a[n] & 0xC0) == 0x80) n--; }
+    memcpy(t, a, n);
+    t[n] = 0;
+    if (strcmp(t, c->titulo)) { strcpy(c->titulo, t); c->novo = true; }
+}
+
+size_t icy_filtrar(icy_t *c, uint8_t *b, size_t n)
+{
+    if (!c->metaint) return n;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (c->em_bloco) {
+            if (c->falta < 0) {   // byte do tamanho
+                c->falta = b[i] * 16;
+                c->nmeta = 0;
+                if (!c->falta) { c->em_bloco = false; c->conta = c->metaint; }
+                continue;
+            }
+            if (c->nmeta < (int)sizeof c->meta - 1) c->meta[c->nmeta++] = (char)b[i];
+            if (--c->falta == 0) { icy_bloco(c); c->em_bloco = false; c->conta = c->metaint; }
+            continue;
+        }
+        b[k++] = b[i];
+        if (--c->conta == 0) { c->em_bloco = true; c->falta = -1; }
+    }
+    return k;
 }

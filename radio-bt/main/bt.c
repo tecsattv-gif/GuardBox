@@ -25,6 +25,21 @@ static int16_t s_seno[50];
 // Procura: alguns rádios (Pioneer) não procuram telefones, é preciso ir ter com eles.
 typedef struct { uint8_t bda[6]; char nome[40]; int rssi; bool som, pedido; } ap_t;
 static ap_t s_ap[16];
+
+// visor do rádio do caminhão (patches/bt-avrc-titulo.patch no ESP-IDF)
+extern char btc_avrc_titulo[96], btc_avrc_artista[96];
+static volatile bool s_reg_faixa;   // o rádio pediu aviso de faixa nova
+
+void bt_titulos(const char *radio, const char *musica)
+{
+    snprintf(btc_avrc_titulo, sizeof btc_avrc_titulo, "%s", radio);
+    snprintf(btc_avrc_artista, sizeof btc_avrc_artista, "%s", musica);
+    if (s_reg_faixa) {   // pede ao rádio que leia os textos de novo
+        s_reg_faixa = false;
+        esp_avrc_rn_param_t p = {0};
+        esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_TRACK_CHANGE, ESP_AVRC_RN_RSP_CHANGED, &p);
+    }
+}
 static volatile int s_nap;
 static volatile bool s_busca;         // procura a decorrer
 static uint8_t s_alvo[6];             // a quem ligar
@@ -105,6 +120,17 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
 
 static void tg_cb(esp_avrc_tg_cb_event_t ev, esp_avrc_tg_cb_param_t *p)
 {
+    if (ev == ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT) {
+        esp_avrc_rn_param_t r = {0};
+        if (p->reg_ntf.event_id == ESP_AVRC_RN_TRACK_CHANGE) {
+            s_reg_faixa = true;
+            esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_TRACK_CHANGE, ESP_AVRC_RN_RSP_INTERIM, &r);   // faixa escolhida (0)
+        } else if (p->reg_ntf.event_id == ESP_AVRC_RN_PLAY_STATUS_CHANGE) {
+            r.playback = ESP_AVRC_PLAYBACK_PLAYING;
+            esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_PLAY_STATUS_CHANGE, ESP_AVRC_RN_RSP_INTERIM, &r);
+        }
+        return;
+    }
     if (ev != ESP_AVRC_TG_PASSTHROUGH_CMD_EVT || p->psth_cmd.key_state != ESP_AVRC_PT_CMD_STATE_PRESSED) return;
     int k = p->psth_cmd.key_code;
     ESP_LOGI(TAG, "botão do rádio: 0x%02x", k);
@@ -296,6 +322,10 @@ void bt_iniciar(void)
         esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &m, ESP_AVRC_PT_CMD_FORWARD);
         esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &m, ESP_AVRC_PT_CMD_BACKWARD);
         esp_avrc_tg_set_psth_cmd_filter(ESP_AVRC_PSTH_FILTER_SUPPORTED_CMD, &m);
+        esp_avrc_rn_evt_cap_mask_t ev = {0};
+        esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &ev, ESP_AVRC_RN_TRACK_CHANGE);
+        esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &ev, ESP_AVRC_RN_PLAY_STATUS_CHANGE);
+        esp_avrc_tg_set_rn_evt_cap(&ev);
         esp_a2d_register_callback(a2d_cb);
         esp_a2d_source_register_data_callback(dar_som);
         ESP_ERROR_CHECK(esp_a2d_source_init());

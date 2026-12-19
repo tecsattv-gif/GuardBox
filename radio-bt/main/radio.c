@@ -27,7 +27,7 @@
 #define RES_AAC 8192    // 2 s a 32 kbps, 1 s a 64 kbps
 // memória livre exigida antes de abrir cada descodificador (medido em simulação, com folga para o Wi-Fi)
 #define PRECISA_MP3 42000
-#define PRECISA_AAC 78000   // ~61 kB do descodificador + 8 kB da reserva + folga
+#define PRECISA_AAC 72000   // ~49 kB do descodificador (medido na placa) + 8 kB da reserva + folga
 
 
 // Reserva da rádio (som ainda comprimido), em palavras de 32 bits.
@@ -97,6 +97,7 @@ static size_t res_ler(uint8_t *d, size_t max)
     return n;
 }
 static volatile codec_t s_codec = C_OUTRO;
+static int s_metaint;   // de quantos em quantos bytes vem o nome da música
 static volatile uint32_t s_cortes, s_quedas, s_bytes;
 static volatile int64_t s_desde;
 
@@ -115,7 +116,7 @@ static int ligar(const url_t *u)
     if (s < 0) { ESP_LOGW(TAG, "o servidor da rádio não respondeu"); return -1; }
     char p[420];
     int n = snprintf(p, sizeof p, "GET %s HTTP/1.0\r\nHost: %s:%s\r\nUser-Agent: GuardBoxRadio/0.1\r\n"
-                     "Accept: */*\r\nConnection: close\r\n\r\n", u->cam, u->host, u->porta);
+                     "Accept: */*\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n", u->cam, u->host, u->porta);
     if (send(s, p, n, 0) != n) { close(s); return -1; }
     return s;
 }
@@ -157,6 +158,7 @@ static int abrir(void)
         if (r.codigo == 200 && (r.codec == C_MP3 || r.codec == C_AAC)) {
             if (s_codec == C_OUTRO) s_codec = r.codec;
             if (s_codec != r.codec) esp_restart();   // a rádio mudou de formato: começar do zero
+            s_metaint = r.metaint;
             return s;
         }
         if (r.codigo == 200 && r.codec != C_MP3 && r.codec != C_AAC) {   // lista .pls/.m3u?
@@ -198,6 +200,7 @@ static void trocar(int i)
 {
     if (!escolher(i)) return;
     ESP_LOGI(TAG, ">>> rádio %d de %d: %s", s_idx + 1, s_n, s_nome);
+    bt_titulos(s_nome, "");
     guardar_idx();
     s_trocou = true;
     s_limpar = true;
@@ -215,7 +218,9 @@ static void tratar_pedidos(void)
 static void tarefa_rede(void *x)
 {
     static uint8_t b[1460];
+    static icy_t icy;
     int falhas = 0;
+    bt_titulos(s_nome, "");
     while (true) {
         if (pedido()) { tratar_pedidos(); falhas = 0; }
         if (!g_wifi) { g_sit = SIT_SEM_WIFI; vTaskDelay(pdMS_TO_TICKS(500)); continue; }
@@ -237,10 +242,18 @@ static void tarefa_rede(void *x)
         falhas = 0;
         s_saltos = 0;
         if (g_sit != SIT_ERRO_SOM) g_sit = SIT_OK;
+        icy_ini(&icy, s_metaint);
         while (g_tocando && g_wifi && !pedido()) {
             int n = recv(s, b, sizeof b, 0);
             if (n <= 0) { ESP_LOGW(TAG, "a ligação à rádio caiu (%d)", n < 0 ? errno : 0); s_quedas++; break; }
             s_bytes += n;
+            n = icy_filtrar(&icy, b, n);
+            if (icy.novo) {
+                icy.novo = false;
+                ESP_LOGI(TAG, "a tocar: %s", icy.titulo);
+                bt_titulos(s_nome, icy.titulo);
+            }
+            if (!n) continue;
             for (int i = 0; i < 100 && !s_res; i++) vTaskDelay(pdMS_TO_TICKS(50));   // o descodificador abre primeiro
             if (!s_res) break;
             res_escrever(b, n);

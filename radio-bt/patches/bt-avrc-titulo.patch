@@ -1,0 +1,72 @@
+diff --git a/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c b/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
+index 95279b4e..d75172fe 100644
+--- a/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
++++ b/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
+@@ -13,6 +13,7 @@
+  *****************************************************************************/
+ #include "common/bt_target.h"
+ #include <string.h>
++#include <stdio.h>
+ #include "bta/bta_api.h"
+ #include "bta/bta_av_api.h"
+ #include "stack/avrc_defs.h"
+@@ -29,6 +30,10 @@
+ 
+ static UINT8 opcode_from_pdu(UINT8 pdu);
+ static void send_reject_response (UINT8 rc_handle, UINT8 label, UINT8 pdu, UINT8 status);
++/* GuardBox: textos que o programa escreve e o rádio do carro pede */
++char btc_avrc_titulo[96] = "GuardBox Radio";
++char btc_avrc_artista[96] = "";
++char btc_avrc_album[96] = "GuardBox Radio";
+ static void handle_rc_connect (tBTA_AV_RC_OPEN *p_rc_open);
+ static void handle_rc_disconnect (tBTA_AV_RC_CLOSE *p_rc_close);
+ static void handle_rc_passthrough_rsp ( tBTA_AV_REMOTE_RSP *p_remote_rsp);
+@@ -836,8 +841,46 @@ static void btc_rc_upstreams_evt(UINT16 event, tAVRC_COMMAND *pavrc_cmd, UINT8 c
+         btc_avrc_tg_cb_to_app(ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT, &param);
+     }
+     break;
+-    case AVRC_PDU_GET_PLAY_STATUS:
+-    case AVRC_PDU_GET_ELEMENT_ATTR:
++    /* GuardBox: nome da rádio e música no visor do rádio do carro */
++    case AVRC_PDU_GET_PLAY_STATUS: {
++        tAVRC_RESPONSE avrc_rsp;
++        memset(&avrc_rsp, 0, sizeof(avrc_rsp));
++        avrc_rsp.get_play_status.pdu = AVRC_PDU_GET_PLAY_STATUS;
++        avrc_rsp.get_play_status.status = AVRC_STS_NO_ERROR;
++        avrc_rsp.get_play_status.song_len = 0xFFFFFFFF;
++        avrc_rsp.get_play_status.song_pos = 0xFFFFFFFF;
++        avrc_rsp.get_play_status.play_status = AVRC_PLAYSTATE_PLAYING;
++        send_metamsg_rsp(btc_rc_cb.rc_handle, label, ctype, &avrc_rsp);
++    }
++    break;
++    case AVRC_PDU_GET_ELEMENT_ATTR: {
++        static char t[3][96];
++        tAVRC_ATTR_ENTRY at[3];
++        tAVRC_RESPONSE avrc_rsp;
++        UINT8 n = 0, k = pavrc_cmd->get_elem_attrs.num_attr;
++        memset(&avrc_rsp, 0, sizeof(avrc_rsp));
++        snprintf(t[0], sizeof(t[0]), "%s", btc_avrc_titulo);
++        snprintf(t[1], sizeof(t[1]), "%s", btc_avrc_artista);
++        snprintf(t[2], sizeof(t[2]), "%s", btc_avrc_album);
++        for (UINT32 id = AVRC_MEDIA_ATTR_ID_TITLE; id <= 3; id++) {
++            BOOLEAN quer = (k == 0);
++            for (UINT8 i = 0; i < k && i < AVRC_MAX_ELEM_ATTR_SIZE; i++) {
++                if (pavrc_cmd->get_elem_attrs.attrs[i] == id) quer = TRUE;
++            }
++            if (!quer) continue;
++            at[n].attr_id = id;
++            at[n].name.charset_id = AVRC_CHARSET_ID_UTF8;
++            at[n].name.str_len = strlen(t[id - 1]);
++            at[n].name.p_str = (UINT8 *)t[id - 1];
++            n++;
++        }
++        avrc_rsp.get_elem_attrs.pdu = AVRC_PDU_GET_ELEMENT_ATTR;
++        avrc_rsp.get_elem_attrs.status = AVRC_STS_NO_ERROR;
++        avrc_rsp.get_elem_attrs.num_attr = n;
++        avrc_rsp.get_elem_attrs.p_attrs = at;
++        send_metamsg_rsp(btc_rc_cb.rc_handle, label, ctype, &avrc_rsp);
++    }
++    break;
+     case AVRC_PDU_INFORM_DISPLAY_CHARSET:
+     //todo: check the valid response for these PDUs
+     case AVRC_PDU_LIST_PLAYER_APP_ATTR:
