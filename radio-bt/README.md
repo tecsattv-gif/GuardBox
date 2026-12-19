@@ -16,6 +16,8 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
 
+**0.2.1:** rádios de 115-128 kbps no Brasil cortavam (a reserva esvaziava: a ESP32 pedia poucos dados de cada vez e os servidores estão longe). A janela TCP passou de 5760 para 11520 bytes. Gasta um pouco mais de memória quando chegam muitos dados juntos; testar se não falta memória (mín. no registo série). Solução de fundo: ESP32-WROVER (com PSRAM).
+
 **0.2.0:** lista de rádios do app WebRádio (Firebase) e troca de rádio pelos botões ▶| |◀ do rádio do caminhão (AVRCP), sem desligar o Bluetooth. A lista baixa por ligação segura (https) só ao arrancar, antes do Bluetooth; fica guardada nas definições. Rádios https tentadas por http; as que não abrem são saltadas. Listas .pls/.m3u. Botão BOOT: toque curto = próxima rádio. Compilado com esp_audio_codec 2.4.1.
 
 **0.1.5:** memória para rádios AAC/AAC+: o Bluetooth só reserva as partes que usa (menos ~28 kB fixos) e a reserva da rádio é criada depois do descodificador. Testado em simulação com AAC-LC 64 kbps; falta confirmar na placa com AAC+. Continua só com `http://`.
