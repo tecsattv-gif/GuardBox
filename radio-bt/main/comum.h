@@ -29,6 +29,7 @@ bool bt_escolher(int n);   // ligar ao aparelho n da procura
 void bt_esquecer(void);
 bool bt_ligado(void);
 void bt_titulos(const char *radio, const char *musica);   // visor do rádio do caminhão
+const char *bt_pedidos(void);   // pedidos AVRCP do rádio do caminhão desde que ligou
 // lista.c: lista de rádios do app WebRádio (Firebase)
 #define LISTA_MAX  40
 #define LISTA_NOME 48

@@ -27,7 +27,8 @@ typedef struct { uint8_t bda[6]; char nome[40]; int rssi; bool som, pedido; } ap
 static ap_t s_ap[16];
 
 // visor do rádio do caminhão (patches/bt-avrc-titulo.patch no ESP-IDF)
-extern char btc_avrc_titulo[96], btc_avrc_artista[96];
+extern char btc_avrc_titulo[96], btc_avrc_artista[96], btc_avrc_hist[200];
+const char *bt_pedidos(void) { return btc_avrc_hist; }
 static volatile bool s_reg_faixa;   // o rádio pediu aviso de faixa nova
 
 void bt_titulos(const char *radio, const char *musica)
@@ -84,6 +85,7 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
         int e = p->conn_stat.state;
         if (e == ESP_A2D_CONNECTION_STATE_CONNECTED) {
             ESP_LOGI(TAG, "LIGADO ao rádio " ESP_BD_ADDR_STR, ESP_BD_ADDR_HEX(p->conn_stat.remote_bda));
+            btc_avrc_hist[0] = 0;
             s_lig = true;
             s_falhas = 0;
             memcpy(s_alvo, p->conn_stat.remote_bda, 6);

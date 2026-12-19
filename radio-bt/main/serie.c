@@ -21,7 +21,7 @@ static cfg_t s_n;   // rascunho; só passa a valer com "ligar"
 static void ajuda(void)
 {
     printf("\n=== CONFIGURAR PELA CONSOLA ===\nEnvie uma linha de cada vez:\n  rede NOME-DO-HOTSPOT\n  senha SENHA-DO-HOTSPOT\n  ligar\n"
-           "Lista do app WebRadio: codigo CODIGO-DO-APP | atualizar | lista | tocar N | proxima | anterior\n"
+           "Lista do app WebRadio: codigo CODIGO-DO-APP | atualizar | lista | tocar N | proxima | anterior | avrcp\n"
            "(tambem: radio http://endereco | bt NUMERO | esquecer | estado)\n");
 }
 
@@ -92,6 +92,8 @@ static void linha(char *l)
     } else if (!strcasecmp(l, "proxima") || !strcasecmp(l, "anterior")) {
         if (s_radio) radio_mudar(strcasecmp(l, "proxima") ? -1 : 1);
         printf("OK\n");
+    } else if (!strcasecmp(l, "avrcp")) {
+        printf("pedidos do radio do caminhao: [%s]\n", s_radio ? bt_pedidos() : "");
     } else if (!strcasecmp(l, "estado")) {
         printf("rede [%s], senha com %u letras, radio [%s]\n", s_n.ssid, (unsigned)strlen(s_n.senha), s_n.url);
     } else ajuda();

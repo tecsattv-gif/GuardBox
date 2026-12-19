@@ -12,10 +12,12 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Gravar:** `radio-caminhao-teste.bin` no endereço `0x0`. Apaga o programa da ponte (que se pode gravar de novo).
 - **Configurar:** Wi-Fi `GuardBox-Radio`, senha `guardbox1`, página `http://192.168.4.1`. Para voltar à configuração: botão **BOOT** durante 3 s com a placa a funcionar.
 - **Configurar pelo cabo (sem a página):** na consola a 115200, uma linha de cada vez: `rede NOME`, `senha SENHA`, `ligar`. Também `radio http://...`, `esquecer` (rádio do caminhão) e `estado`.
-- **Consola, lista do app:** `codigo` + código, `atualizar` (reinicia e baixa a lista), `lista` (rádios guardadas com o número), `tocar N`, `proxima`, `anterior`.
+- **Consola, lista do app:** `codigo` + código, `atualizar` (reinicia e baixa a lista), `lista` (rádios guardadas com o número), `tocar N`, `proxima`, `anterior`, `avrcp` (pedidos do rádio do caminhão).
 - **Emparelhar:** aparece como **GuardBox Radio**; PIN `0000` se o rádio pedir.
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
+
+**0.2.4:** a 0.2.1 gastava memória demais com rádios de 120 kbps: ao fim de 2 min o Bluetooth ficava sem memória ("malloc failed", som a falhar). Janela TCP 8640 (entre a 0.2.0 e a 0.2.1). Comando `avrcp` na consola: mostra tudo o que o rádio do caminhão pediu desde que ligou (10(n) = capacidades, 31(n) = avisos, 20 = título, 30 = estado), para descobrir porque o Pioneer mostra "NO TITLE".
 
 **0.2.3:** o Pioneer mostrava "NO TITLE": pedia GetPlayStatus (0x30) e ListPlayerAppAttr (0x11), e com a recusa do 0x11 não chegava a pedir o título. Agora responde ao 0x11 (lista vazia) e ao InformDisplayCharset; o registo série mostra "avrcp: o radio pediu 0x.." e "o rádio pediu avisos do tipo ..".
 
