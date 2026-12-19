@@ -3,3 +3,5 @@ ponte/build/
 ponte/sdkconfig
 ponte/sdkconfig.old
 main/base.bin
+radio-bt/sdkconfig
+radio-bt/sdkconfig.old
