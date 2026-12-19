@@ -1,5 +1,5 @@
 diff --git a/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c b/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
-index 95279b4e..d75172fe 100644
+index 95279b4e..ed959ef3 100644
 --- a/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
 +++ b/components/bt/host/bluedroid/btc/profile/std/avrc/btc_avrc.c
 @@ -13,6 +13,7 @@
@@ -21,12 +21,21 @@ index 95279b4e..d75172fe 100644
  static void handle_rc_connect (tBTA_AV_RC_OPEN *p_rc_open);
  static void handle_rc_disconnect (tBTA_AV_RC_CLOSE *p_rc_close);
  static void handle_rc_passthrough_rsp ( tBTA_AV_REMOTE_RSP *p_remote_rsp);
-@@ -836,8 +841,46 @@ static void btc_rc_upstreams_evt(UINT16 event, tAVRC_COMMAND *pavrc_cmd, UINT8 c
+@@ -809,6 +814,7 @@ static void btc_rc_upstreams_evt(UINT16 event, tAVRC_COMMAND *pavrc_cmd, UINT8 c
+     BTC_TRACE_EVENT("%s pdu: 0x%x handle: 0x%x ctype:%x label:%x", __FUNCTION__,
+                     pavrc_cmd->pdu, btc_rc_cb.rc_handle, ctype, label);
+ 
++    if (event != AVRC_PDU_GET_PLAY_STATUS) printf("avrcp: o radio pediu 0x%02x\n", (unsigned)event);   /* GuardBox */
+     switch (event) {
+     case AVRC_PDU_SET_ABSOLUTE_VOLUME: {
+         // set up response
+@@ -836,11 +842,64 @@ static void btc_rc_upstreams_evt(UINT16 event, tAVRC_COMMAND *pavrc_cmd, UINT8 c
          btc_avrc_tg_cb_to_app(ESP_AVRC_TG_SET_PLAYER_APP_VALUE_EVT, &param);
      }
      break;
 -    case AVRC_PDU_GET_PLAY_STATUS:
 -    case AVRC_PDU_GET_ELEMENT_ATTR:
+-    case AVRC_PDU_INFORM_DISPLAY_CHARSET:
 +    /* GuardBox: nome da rádio e música no visor do rádio do carro */
 +    case AVRC_PDU_GET_PLAY_STATUS: {
 +        tAVRC_RESPONSE avrc_rsp;
@@ -67,6 +76,25 @@ index 95279b4e..d75172fe 100644
 +        send_metamsg_rsp(btc_rc_cb.rc_handle, label, ctype, &avrc_rsp);
 +    }
 +    break;
-     case AVRC_PDU_INFORM_DISPLAY_CHARSET:
++    case AVRC_PDU_LIST_PLAYER_APP_ATTR: {   /* nenhuma definição (repetir, aleatório...) */
++        tAVRC_RESPONSE avrc_rsp;
++        memset(&avrc_rsp, 0, sizeof(avrc_rsp));
++        avrc_rsp.list_app_attr.pdu = AVRC_PDU_LIST_PLAYER_APP_ATTR;
++        avrc_rsp.list_app_attr.status = AVRC_STS_NO_ERROR;
++        avrc_rsp.list_app_attr.num_attr = 0;
++        send_metamsg_rsp(btc_rc_cb.rc_handle, label, ctype, &avrc_rsp);
++    }
++    break;
++    case AVRC_PDU_INFORM_DISPLAY_CHARSET: {
++        tAVRC_RESPONSE avrc_rsp;
++        memset(&avrc_rsp, 0, sizeof(avrc_rsp));
++        avrc_rsp.inform_charset.pdu = AVRC_PDU_INFORM_DISPLAY_CHARSET;
++        avrc_rsp.inform_charset.status = AVRC_STS_NO_ERROR;
++        send_metamsg_rsp(btc_rc_cb.rc_handle, label, ctype, &avrc_rsp);
++    }
++    break;
      //todo: check the valid response for these PDUs
-     case AVRC_PDU_LIST_PLAYER_APP_ATTR:
+-    case AVRC_PDU_LIST_PLAYER_APP_ATTR:
+     case AVRC_PDU_LIST_PLAYER_APP_VALUES:
+     case AVRC_PDU_GET_CUR_PLAYER_APP_VALUE:
+     case AVRC_PDU_GET_PLAYER_APP_ATTR_TEXT:

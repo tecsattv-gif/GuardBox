@@ -122,6 +122,7 @@ static void tg_cb(esp_avrc_tg_cb_event_t ev, esp_avrc_tg_cb_param_t *p)
 {
     if (ev == ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT) {
         esp_avrc_rn_param_t r = {0};
+        ESP_LOGI(TAG, "o rádio pediu avisos do tipo %d", p->reg_ntf.event_id);
         if (p->reg_ntf.event_id == ESP_AVRC_RN_TRACK_CHANGE) {
             s_reg_faixa = true;
             esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_TRACK_CHANGE, ESP_AVRC_RN_RSP_INTERIM, &r);   // faixa escolhida (0)

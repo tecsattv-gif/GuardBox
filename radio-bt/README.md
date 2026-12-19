@@ -17,6 +17,8 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
 
+**0.2.3:** o Pioneer mostrava "NO TITLE": pedia GetPlayStatus (0x30) e ListPlayerAppAttr (0x11), e com a recusa do 0x11 não chegava a pedir o título. Agora responde ao 0x11 (lista vazia) e ao InformDisplayCharset; o registo série mostra "avrcp: o radio pediu 0x.." e "o rádio pediu avisos do tipo ..".
+
 **0.2.2:** nome da rádio e da música no visor do rádio do caminhão. O ESP-IDF recusava os pedidos de título do rádio (AVRCP GetElementAttributes e GetPlayStatus); `patches/bt-avrc-titulo.patch` responde com os textos que o programa escreve, e a placa avisa "faixa nova" ao trocar de rádio ou de música. A placa pede os metadados ICY às rádios e tira-os do som. AAC abre com 72 kB livres (antes 78 kB, que falhava à primeira depois de baixar a lista).
 
 **0.2.1:** rádios de 115-128 kbps no Brasil cortavam (a reserva esvaziava: a ESP32 pedia poucos dados de cada vez e os servidores estão longe). A janela TCP passou de 5760 para 11520 bytes. Gasta um pouco mais de memória quando chegam muitos dados juntos; testar se não falta memória (mín. no registo série). Solução de fundo: ESP32-WROVER (com PSRAM).
