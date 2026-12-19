@@ -1,14 +1,22 @@
-# Teste: web rádio por Bluetooth no rádio do caminhão
+# Web rádio por Bluetooth no rádio do caminhão
 
 Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hotspot do celular e manda o som por Bluetooth (A2DP) ao rádio do caminhão, como se fosse um telefone. Não faz parte das versões publicadas do GuardBox.
 
-- **Rádio de fábrica:** Studio Souto Sertanejo Raiz. Só aceita endereços `http://` (esta ESP32 não tem memória para ligações seguras com o Bluetooth ligado).
+- **Rádios:** as da lista do app **WebRádio** (Firebase, projeto WebRadio001), a mesma da sincronização entre celulares. Troca-se de rádio com **▶|** (próxima) e **|◀** (anterior) no rádio do caminhão, ou com um toque curto no botão **BOOT** da placa (próxima). A placa lembra a última rádio.
+- **Código da lista:** no app, Configurações > Geral > Sincronizar celulares. Na placa: campo "Código da lista" na página de configuração, ou na consola `codigo` seguido do código (com ou sem traços) e depois `atualizar`.
+- **Quando atualiza:** a lista baixa sempre que a placa liga (espera até 20 s pelo hotspot, antes de ligar o Bluetooth). Sem internet, usa a última lista guardada. Na consola, `atualizar` baixa de novo.
+- **Endereços:** a placa só toca `http://`. Rádios `https://` são tentadas por `http://` no mesmo endereço; se o servidor não aceitar, a rádio é saltada (depois de 2 tentativas) e passa à seguinte no sentido em que se carregou. Rádios HLS (`.m3u8`) ficam de fora da lista. Listas `.pls` / `.m3u` são abertas e toca o primeiro endereço.
+- **Limites:** até 40 rádios; endereços até 199 letras; o nome da rádio **não** aparece no visor do rádio do caminhão (o Bluetooth do ESP-IDF não envia o título). O nome aparece no registo série.
+- **Sem código:** toca uma só rádio, a da configuração (de fábrica Studio Souto Sertanejo Raiz).
 - **Gravar:** `radio-caminhao-teste.bin` no endereço `0x0`. Apaga o programa da ponte (que se pode gravar de novo).
 - **Configurar:** Wi-Fi `GuardBox-Radio`, senha `guardbox1`, página `http://192.168.4.1`. Para voltar à configuração: botão **BOOT** durante 3 s com a placa a funcionar.
 - **Configurar pelo cabo (sem a página):** na consola a 115200, uma linha de cada vez: `rede NOME`, `senha SENHA`, `ligar`. Também `radio http://...`, `esquecer` (rádio do caminhão) e `estado`.
+- **Consola, lista do app:** `codigo` + código, `atualizar` (reinicia e baixa a lista), `lista` (rádios guardadas com o número), `tocar N`, `proxima`, `anterior`.
 - **Emparelhar:** aparece como **GuardBox Radio**; PIN `0000` se o rádio pedir.
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
+
+**0.2.0:** lista de rádios do app WebRádio (Firebase) e troca de rádio pelos botões ▶| |◀ do rádio do caminhão (AVRCP), sem desligar o Bluetooth. A lista baixa por ligação segura (https) só ao arrancar, antes do Bluetooth; fica guardada nas definições. Rádios https tentadas por http; as que não abrem são saltadas. Listas .pls/.m3u. Botão BOOT: toque curto = próxima rádio. Compilado com esp_audio_codec 2.4.1.
 
 **0.1.5:** memória para rádios AAC/AAC+: o Bluetooth só reserva as partes que usa (menos ~28 kB fixos) e a reserva da rádio é criada depois do descodificador. Testado em simulação com AAC-LC 64 kbps; falta confirmar na placa com AAC+. Continua só com `http://`.
 

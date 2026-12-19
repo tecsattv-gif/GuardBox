@@ -7,7 +7,7 @@
 typedef struct { char host[100], porta[6], cam[160]; } url_t;
 bool url_ler(const char *u, url_t *o);               // só http://
 
-typedef enum { C_OUTRO, C_MP3, C_AAC, C_TEXTO } codec_t;
+typedef enum { C_OUTRO, C_MP3, C_AAC, C_TEXTO } codec_t;   // C_TEXTO: página ou lista .pls/.m3u
 typedef struct { int codigo; codec_t codec; char local[200]; } resp_t;
 void resp_ler(char *cab, resp_t *r);                 // cabeçalho HTTP ou "ICY 200 OK"
 
@@ -19,3 +19,27 @@ size_t conv(conv_t *c, int taxa, int canais, const int16_t *in, size_t frames,
 void form_campo(const char *corpo, const char *nome, char *out, size_t max);
 bool nome_de_radio(const char *nome);   // rádios que esperam que o telefone os procure (Pioneer)
 size_t json_txt(const char *in, char *out, size_t max);
+
+// link de som dentro de uma lista .pls / .m3u (não serve para HLS .m3u8)
+bool lista_link(const char *corpo, char *out, size_t max);
+// endereço que a ESP32 consegue tocar: https passa a http; HLS (.m3u8) não dá
+bool url_tocavel(const char *in, char *out, size_t max);
+
+// Lê, aos bocados, a resposta do Firestore com a lista do app WebRádio
+// (documento listas/{código}, campo "dados" = JSON das rádios dentro de um texto)
+// e chama cb para cada rádio com nome e endereço. Não guarda os logos.
+typedef void (*radio_cb)(void *ctx, const char *nome, const char *url);
+typedef struct { int st; char h[4]; int nh; uint32_t alto; } desc_t;   // \uXXXX, \" ...
+typedef struct {
+    int fase, casa;
+    desc_t fora, dentro;
+    int prof;
+    bool em_txt, e_chave, espera_chave, cheio;
+    char chave[12], val[200];
+    size_t nv;
+    char nome[48], url[200];
+    radio_cb cb;
+    void *ctx;
+} lparse_t;
+void lparse_ini(lparse_t *p, radio_cb cb, void *ctx);
+void lparse_dar(lparse_t *p, const char *d, size_t n);

@@ -2,6 +2,7 @@
 //   rede Nome do hotspot
 //   senha a senha
 //   ligar
+// Lista do app WebRádio: codigo CODIGO-DO-APP, atualizar, lista, tocar N, proxima, anterior
 #include "comum.h"
 #include "util.h"
 #include <stdio.h>
@@ -10,6 +11,7 @@
 #include <strings.h>
 #include "driver/uart.h"
 #include "esp_system.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -19,6 +21,7 @@ static cfg_t s_n;   // rascunho; só passa a valer com "ligar"
 static void ajuda(void)
 {
     printf("\n=== CONFIGURAR PELA CONSOLA ===\nEnvie uma linha de cada vez:\n  rede NOME-DO-HOTSPOT\n  senha SENHA-DO-HOTSPOT\n  ligar\n"
+           "Lista do app WebRadio: codigo CODIGO-DO-APP | atualizar | lista | tocar N | proxima | anterior\n"
            "(tambem: radio http://endereco | bt NUMERO | esquecer | estado)\n");
 }
 
@@ -60,6 +63,35 @@ static void linha(char *l)
         printf("OK: radio do caminhao esquecido\n");
     } else if (!strcasecmp(l, "bt")) {
         printf(s_radio && bt_escolher(atoi(v)) ? "OK: a ligar ao aparelho %s\n" : "ERRO: use o numero que aparece em \"visto\" (%s)\n", v);
+    } else if (!strcasecmp(l, "codigo")) {
+        if (!lista_guardar_codigo(v)) { printf("ERRO: o codigo do app tem 16 letras e numeros, como aparece no app\n"); return; }
+        printf(*v ? "OK: codigo guardado. Envie: atualizar\n" : "OK: codigo apagado\n");
+    } else if (!strcasecmp(l, "atualizar")) {
+        char c[24];
+        lista_codigo(c, sizeof c);
+        if (!c[0]) { printf("ERRO: falta o codigo: codigo CODIGO-DO-APP\n"); return; }
+        nvs_handle_t h;
+        if (nvs_open("radio", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "baixar", 1); nvs_commit(h); nvs_close(h); }
+        printf("OK: a reiniciar para baixar a lista do app...\n");
+        vTaskDelay(pdMS_TO_TICKS(500));
+        esp_restart();
+    } else if (!strcasecmp(l, "lista")) {
+        int n = lista_total();
+        char c[24];
+        lista_codigo(c, sizeof c);
+        printf("codigo [%s], %d radios guardadas:\n", c, n);
+        for (int i = 0; i < n; i++) {
+            char nome[LISTA_NOME], url[LISTA_URL];
+            if (lista_ler(i, nome, sizeof nome, url, sizeof url)) printf("%2d  %s  (%s)\n", i + 1, nome, url);
+        }
+    } else if (!strcasecmp(l, "tocar")) {
+        int k = atoi(v);
+        if (!s_radio || k < 1 || k > lista_total()) { printf("ERRO: use o numero que aparece em \"lista\"\n"); return; }
+        radio_ir(k);
+        printf("OK: a mudar para a radio %d\n", k);
+    } else if (!strcasecmp(l, "proxima") || !strcasecmp(l, "anterior")) {
+        if (s_radio) radio_mudar(strcasecmp(l, "proxima") ? -1 : 1);
+        printf("OK\n");
     } else if (!strcasecmp(l, "estado")) {
         printf("rede [%s], senha com %u letras, radio [%s]\n", s_n.ssid, (unsigned)strlen(s_n.senha), s_n.url);
     } else ajuda();

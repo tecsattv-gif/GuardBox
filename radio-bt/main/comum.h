@@ -1,5 +1,5 @@
 #pragma once
-// Teste: web rádio da ESP32-WROOM-32D direto para o rádio do caminhão (A2DP).
+// Web rádio da ESP32-WROOM-32D direto para o rádio do caminhão (A2DP).
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -28,8 +28,19 @@ void bt_iniciar(void);
 bool bt_escolher(int n);   // ligar ao aparelho n da procura
 void bt_esquecer(void);
 bool bt_ligado(void);
+// lista.c: lista de rádios do app WebRádio (Firebase)
+#define LISTA_MAX  40
+#define LISTA_NOME 48
+#define LISTA_URL  200
+int  lista_baixar(void);                 // número de rádios guardadas, ou -1 se não deu
+int  lista_total(void);
+bool lista_ler(int i, char *nome, size_t nmax, char *url, size_t umax);
+void lista_codigo(char *out, size_t max);
+bool lista_guardar_codigo(const char *c); // "" apaga
 // radio.c
 void radio_iniciar(void);
+void radio_mudar(int passo);             // +1 próxima, -1 anterior (botões do rádio do caminhão)
+void radio_ir(int n);                    // rádio n da lista (1, 2, ...)
 size_t radio_ler_pcm(uint8_t *d, size_t n);   // 44100 Hz, estéreo, 16 bits
 void radio_estado(char *out, size_t n);
 // config_web.c

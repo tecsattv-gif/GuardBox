@@ -1,4 +1,5 @@
-// GuardBox - teste: web rádio na ESP32-WROOM-32D, por Bluetooth, para o rádio do caminhão.
+// GuardBox - web rádio na ESP32-WROOM-32D, por Bluetooth, para o rádio do caminhão.
+// As rádios vêm da lista do app WebRádio (Firebase) e trocam-se com ▶| |◀ no rádio do caminhão.
 #include "comum.h"
 #include <string.h>
 #include "driver/gpio.h"
@@ -60,7 +61,7 @@ void app_main(void)
     esp_err_t e = nvs_flash_init();
     if (e != ESP_OK) { nvs_flash_erase(); nvs_flash_init(); }
     bool config = cfg_ler();
-    ESP_LOGI(TAG, "versão 0.1.5, motivo do arranque %d, modo %s", esp_reset_reason(), config ? "configuração" : "rádio");
+    ESP_LOGI(TAG, "versão 0.2.0, motivo do arranque %d, modo %s", esp_reset_reason(), config ? "configuração" : "rádio");
     gpio_config_t g = {.pin_bit_mask = 1ULL << BOTAO, .mode = GPIO_MODE_INPUT, .pull_up_en = 1};
     gpio_config(&g);
 
@@ -85,18 +86,43 @@ void app_main(void)
         esp_wifi_set_config(WIFI_IF_STA, &c);
         ESP_ERROR_CHECK(esp_wifi_start());
         esp_wifi_set_ps(WIFI_PS_MIN_MODEM);   // obrigatório com o Bluetooth ligado
+        // lista do app: baixa ao ligar a placa (ou quando pedido), antes do Bluetooth
+        nvs_handle_t h;
+        uint8_t baixar = 0;
+        if (nvs_open("radio", NVS_READWRITE, &h) == ESP_OK) {
+            if (nvs_get_u8(h, "baixar", &baixar) == ESP_OK) { nvs_erase_key(h, "baixar"); nvs_commit(h); }
+            nvs_close(h);
+        }
+        char cod[24];
+        lista_codigo(cod, sizeof cod);
+        if (cod[0] && (baixar || esp_reset_reason() != ESP_RST_SW || !lista_total())) {
+            ESP_LOGI(TAG, "à espera do Wi-Fi para baixar a lista do app (até 20 s)...");
+            for (int i = 0; i < 200 && !g_wifi; i++) {
+                if (i % 50 == 0) esp_wifi_connect();
+                vTaskDelay(pdMS_TO_TICKS(100));
+            }
+            int n = g_wifi ? lista_baixar() : -1;
+            if (n > 0) ESP_LOGI(TAG, "lista do app: %d rádios", n);
+            else ESP_LOGW(TAG, "sem lista nova: fica a guardada (%d rádios)", lista_total());
+        }
     }
     // na configuração o Bluetooth fica desligado: partilha a antena com o Wi-Fi e atrapalhava a página
     if (!config) { bt_iniciar(); radio_iniciar(); }
 
     serie_iniciar(config);
 
-    int seg = 0, premido = 0, tent = 9;
+    int seg = 0, premido = 0, tent = 9, dec = 0;
     while (true) {
-        vTaskDelay(pdMS_TO_TICKS(1000));
-        // botão BOOT 3 s: abrir a configuração
-        premido = gpio_get_level(BOTAO) ? 0 : premido + 1;
-        if (premido == 3) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+        // botão BOOT: toque curto = próxima rádio; 3 s = abrir a configuração
+        if (!gpio_get_level(BOTAO)) premido++;
+        else {
+            if (premido >= 1 && premido < 10 && !config) radio_mudar(1);
+            premido = 0;
+        }
+        if (++dec < 10) continue;
+        dec = 0;
+        if (premido >= 30) {
             nvs_handle_t h;
             if (nvs_open("radio", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "pedir", 1); nvs_commit(h); nvs_close(h); }
             esp_restart();
@@ -105,7 +131,7 @@ void app_main(void)
         if (g_wifi) tent = 0;
         else if (++tent >= 10) { tent = 0; esp_wifi_connect(); }
         if (++seg % 5 == 0) {
-            char t[140];
+            char t[240];
             radio_estado(t, sizeof t);
             ESP_LOGI(TAG, "Wi-Fi %s | rádio do caminhão %s%s | %s | memória %u (mín. %u)", g_wifi ? "ok" : "NÃO",
                      bt_ligado() ? "ligado" : "NÃO", g_tocando ? ", som a sair" : "", t,

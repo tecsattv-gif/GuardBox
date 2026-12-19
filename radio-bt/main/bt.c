@@ -109,6 +109,8 @@ static void tg_cb(esp_avrc_tg_cb_event_t ev, esp_avrc_tg_cb_param_t *p)
     int k = p->psth_cmd.key_code;
     ESP_LOGI(TAG, "botão do rádio: 0x%02x", k);
     if (k == ESP_AVRC_PT_CMD_PLAY) { s_parou_em = 0; s_pedido_em = 0; }
+    else if (k == ESP_AVRC_PT_CMD_FORWARD) radio_mudar(1);    // ▶| no rádio do caminhão: próxima rádio
+    else if (k == ESP_AVRC_PT_CMD_BACKWARD) radio_mudar(-1);  // |◀: rádio anterior
     else if ((k == ESP_AVRC_PT_CMD_PAUSE || k == ESP_AVRC_PT_CMD_STOP) && g_tocando) esp_a2d_media_ctrl(ESP_A2D_MEDIA_CTRL_SUSPEND);
 }
 
@@ -291,6 +293,8 @@ void bt_iniciar(void)
         esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &m, ESP_AVRC_PT_CMD_PLAY);
         esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &m, ESP_AVRC_PT_CMD_PAUSE);
         esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &m, ESP_AVRC_PT_CMD_STOP);
+        esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &m, ESP_AVRC_PT_CMD_FORWARD);
+        esp_avrc_psth_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &m, ESP_AVRC_PT_CMD_BACKWARD);
         esp_avrc_tg_set_psth_cmd_filter(ESP_AVRC_PSTH_FILTER_SUPPORTED_CMD, &m);
         esp_a2d_register_callback(a2d_cb);
         esp_a2d_source_register_data_callback(dar_som);

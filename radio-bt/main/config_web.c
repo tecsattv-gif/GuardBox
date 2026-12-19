@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_wifi.h"
+#include "nvs.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -21,9 +22,11 @@ static const char PAG[] =
 "<label for=s>Nome do Wi-Fi (hotspot do celular)</label><input id=s name=s list=w maxlength=32 required autocapitalize=off autocomplete=off><datalist id=w></datalist>"
 "<small>Escreva igual ao celular, com maiúsculas e espaços. Tem de ser 2,4 GHz.</small>"
 "<label for=p>Senha do Wi-Fi</label><input id=p name=p maxlength=64 autocapitalize=off autocomplete=off>"
-"<label for=u>Endereço da rádio</label><input id=u name=u maxlength=159 required><small>Neste teste só funcionam endereços que começam por http://</small>"
+"<label for=c>Código da lista do app WebRádio</label><input id=c name=c maxlength=24 autocapitalize=characters autocomplete=off>"
+"<small>No app: Configurações &gt; Geral &gt; Sincronizar celulares. Com o código, as rádios são as do app e trocam-se com ▶| e |◀ no rádio do caminhão.</small>"
+"<label for=u>Rádio sem lista (opcional)</label><input id=u name=u maxlength=159><small>Só se não usar o código: endereço que começa por http://</small>"
 "<button>Guardar e ligar</button></form><script>"
-"const q=i=>document.getElementById(i);fetch('/dados').then(r=>r.json()).then(d=>{q('u').value=d.u;q('s').value=d.s;d.w.forEach(n=>{let o=document.createElement('option');o.value=n;q('w').append(o)})});"
+"const q=i=>document.getElementById(i);fetch('/dados').then(r=>r.json()).then(d=>{q('u').value=d.u;q('s').value=d.s;q('c').value=d.c;d.w.forEach(n=>{let o=document.createElement('option');o.value=n;q('w').append(o)})});"
 "</script></html>";
 
 #define REDES_MAX 700
@@ -53,10 +56,11 @@ static esp_err_t h_dados(httpd_req_t *r)
 {
     char *o = malloc(1200);
     if (!o) return httpd_resp_send_500(r);
-    char u[330], s[70];
+    char u[330], s[70], c[24];
     json_txt(g_cfg.url, u, sizeof u);
     json_txt(g_cfg.ssid, s, sizeof s);
-    snprintf(o, 1200, "{\"u\":\"%s\",\"s\":\"%s\",\"w\":%s}", u, s, s_redes);
+    lista_codigo(c, sizeof c);
+    snprintf(o, 1200, "{\"u\":\"%s\",\"s\":\"%s\",\"c\":\"%s\",\"w\":%s}", u, s, c, s_redes);
     httpd_resp_set_type(r, "application/json");
     esp_err_t e = httpd_resp_sendstr(r, o);
     free(o);
@@ -78,14 +82,17 @@ static esp_err_t h_guardar(httpd_req_t *r)
     }
     c[n] = 0;
     cfg_t g = g_cfg;
-    char senha[65];
+    char senha[65], cod[40];
     url_t u;
     form_campo(c, "s", g.ssid, sizeof g.ssid);
     form_campo(c, "p", senha, sizeof senha);
     form_campo(c, "u", g.url, sizeof g.url);
+    form_campo(c, "c", cod, sizeof cod);
+    if (!g.url[0]) strcpy(g.url, URL_PADRAO);
     httpd_resp_set_type(r, "text/html; charset=utf-8");
-    if (!g.ssid[0] || !url_ler(g.url, &u) || (senha[0] && strlen(senha) < 8))
-        return httpd_resp_sendstr(r, "<meta name=viewport content='width=device-width'><h2>Falta corrigir</h2><p>Confira o nome do Wi-Fi, a senha (8 letras ou mais) e o endereço (http://...).</p><a href=/>Voltar</a>");
+    if (!g.ssid[0] || !url_ler(g.url, &u) || (senha[0] && strlen(senha) < 8) || !lista_guardar_codigo(cod))
+        return httpd_resp_sendstr(r, "<meta charset=utf-8><meta name=viewport content='width=device-width'><h2>Falta corrigir</h2><p>Confira o nome do Wi-Fi, a senha (8 letras ou mais), o código do app (16 letras e números) e o endereço (http://...).</p><a href=/>Voltar</a>");
+    if (cod[0]) { nvs_handle_t h; if (nvs_open("radio", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "baixar", 1); nvs_commit(h); nvs_close(h); } }
     strcpy(g.senha, senha);
     g_cfg = g;
     cfg_guardar();

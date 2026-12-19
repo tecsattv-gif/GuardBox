@@ -1,7 +1,9 @@
 // Baixa a rádio (http), descodifica (MP3 ou AAC) e guarda som pronto para o Bluetooth.
+// Troca de rádio (botões ▶| |◀ do rádio do caminhão) sem desligar o Bluetooth.
 #include "comum.h"
 #include "util.h"
 #include <errno.h>
+#include <strings.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,6 +13,7 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "nvs.h"
 #include "lwip/netdb.h"
 #include "lwip/sockets.h"
 #include "esp_aac_dec.h"
@@ -40,6 +43,17 @@ static _Atomic uint32_t s_pcm_e, s_pcm_l;
 
 static size_t pcm_ha(void) { return s_pcm_e - s_pcm_l; }
 
+// rádio que está a tocar
+static char s_url[LISTA_URL], s_nome[LISTA_NOME];
+static int s_idx = -1, s_n;                   // posição na lista do app (-1 = rádio única da configuração)
+static _Atomic int s_passo;                   // botões carregados e ainda não tratados
+static volatile int s_ir = -1;                // pedido de uma rádio pelo número
+static volatile bool s_limpar;                // tarefa_rede pede à tarefa_som que largue o som da rádio anterior
+static volatile bool s_trocou;                // já houve troca desde que ligou
+static int s_dir = 1, s_saltos;               // para saltar rádios que não abrem
+
+static bool pedido(void) { return s_passo || s_ir >= 0; }
+
 static void pcm_escrever(const int16_t *d, size_t fr)
 {
     for (size_t i = 0; i < fr; i++) {
@@ -62,7 +76,7 @@ static void res_escrever(const uint8_t *d, size_t n)
         w |= (uint32_t)*d++ << (8 * k);
         if (++k < 4) continue;
         while (s_res_e - s_res_l >= s_res_n) {
-            if (!g_tocando) { w = 0; k = 0; return; }
+            if (!g_tocando || pedido()) { w = 0; k = 0; return; }
             vTaskDelay(pdMS_TO_TICKS(5));
         }
         s_res[s_res_e % s_res_n] = w;
@@ -125,10 +139,14 @@ static int abrir(void)
 {
     static bool ponto_virgula = false;   // Shoutcast antigo: a página vem em "/" e o som em "/;"
     static char url[200];
-    snprintf(url, sizeof url, "%s", g_cfg.url);
-    for (int i = 0; i < 4; i++) {
+    ponto_virgula = false;
+    if (!url_tocavel(s_url, url, sizeof url)) { ESP_LOGE(TAG, "endereço que a ESP32 não toca (HLS?): %s", s_url); return -1; }
+    if (strncasecmp(s_url, "https", 5) == 0) ESP_LOGI(TAG, "endereço https: a tentar por http");
+    for (int i = 0; i < 5; i++) {
         url_t u;
-        if (!url_ler(url, &u)) { ESP_LOGE(TAG, "endereço não aceite neste teste (só http): %s", url); return -1; }
+        char t[200];
+        if (!url_tocavel(url, t, sizeof t) || !url_ler(t, &u)) { ESP_LOGE(TAG, "endereço não aceite: %s", url); return -1; }
+        strcpy(url, t);
         if (ponto_virgula && !strcmp(u.cam, "/")) strcpy(u.cam, "/;");
         int s = ligar(&u);
         if (s < 0) return -1;
@@ -141,23 +159,85 @@ static int abrir(void)
             if (s_codec != r.codec) esp_restart();   // a rádio mudou de formato: começar do zero
             return s;
         }
+        if (r.codigo == 200 && r.codec != C_MP3 && r.codec != C_AAC) {   // lista .pls/.m3u?
+            static char corpo[1024];
+            int n = 0, k;
+            while (n < (int)sizeof corpo - 1 && (k = recv(s, corpo + n, sizeof corpo - 1 - n, 0)) > 0) n += k;
+            corpo[n] = 0;
+            close(s);
+            if (lista_link(corpo, url, sizeof url)) { ESP_LOGI(TAG, "lista de reprodução: %s", url); continue; }
+            if (r.codec == C_TEXTO && !ponto_virgula) { ponto_virgula = true; continue; }
+            return -1;
+        }
         close(s);
-        if (r.codigo == 200 && r.codec == C_TEXTO && !ponto_virgula) { ponto_virgula = true; continue; }
         return -1;
     }
     return -1;
 }
 
+static void guardar_idx(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("radio", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_i16(h, "atual", s_idx);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+static bool escolher(int i)   // carrega a rádio i da lista
+{
+    if (s_n <= 0) return false;
+    i = ((i % s_n) + s_n) % s_n;
+    if (!lista_ler(i, s_nome, sizeof s_nome, s_url, sizeof s_url)) return false;
+    s_idx = i;
+    return true;
+}
+
+// troca de rádio: larga a anterior (descodificador e reserva) e escolhe a nova
+static void trocar(int i)
+{
+    if (!escolher(i)) return;
+    ESP_LOGI(TAG, ">>> rádio %d de %d: %s", s_idx + 1, s_n, s_nome);
+    guardar_idx();
+    s_trocou = true;
+    s_limpar = true;
+    for (int k = 0; k < 300 && s_limpar; k++) vTaskDelay(pdMS_TO_TICKS(10));
+}
+
+static void tratar_pedidos(void)
+{
+    int ir = s_ir, p = atomic_exchange(&s_passo, 0);
+    s_ir = -1;
+    if (ir >= 0) { s_dir = 1; s_saltos = 0; trocar(ir); }
+    else if (p) { s_dir = p > 0 ? 1 : -1; s_saltos = 0; trocar(s_idx + p); }
+}
+
 static void tarefa_rede(void *x)
 {
     static uint8_t b[1460];
+    int falhas = 0;
     while (true) {
+        if (pedido()) { tratar_pedidos(); falhas = 0; }
         if (!g_wifi) { g_sit = SIT_SEM_WIFI; vTaskDelay(pdMS_TO_TICKS(500)); continue; }
         if (!g_tocando) { vTaskDelay(pdMS_TO_TICKS(200)); continue; }
         int s = abrir();
-        if (s < 0) { g_sit = SIT_SEM_RADIO; vTaskDelay(pdMS_TO_TICKS(3000)); continue; }
+        if (s < 0) {
+            g_sit = SIT_SEM_RADIO;
+            // depois de carregar no botão: se a rádio não abre, passa à seguinte no mesmo sentido
+            if (s_trocou && g_wifi && ++falhas >= 2 && s_n > 1 && s_saltos < s_n - 1) {
+                s_saltos++;
+                falhas = 0;
+                ESP_LOGW(TAG, "%s não abre: a saltar", s_nome);
+                trocar(s_idx + s_dir);
+                continue;
+            }
+            for (int k = 0; k < 30 && !pedido(); k++) vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        falhas = 0;
+        s_saltos = 0;
         if (g_sit != SIT_ERRO_SOM) g_sit = SIT_OK;
-        while (g_tocando && g_wifi) {
+        while (g_tocando && g_wifi && !pedido()) {
             int n = recv(s, b, sizeof b, 0);
             if (n <= 0) { ESP_LOGW(TAG, "a ligação à rádio caiu (%d)", n < 0 ? errno : 0); s_quedas++; break; }
             s_bytes += n;
@@ -197,9 +277,27 @@ static void tarefa_som(void *x)
     bool encher = true, tocou = false, info_dita = false;
     int falhas = 0;
     while (true) {
+        if (s_limpar) {   // outra rádio: começa do zero (pode ser outro formato)
+            if (h) { esp_audio_simple_dec_close(h); h = NULL; }
+            uint32_t *m = (uint32_t *)s_res;
+            s_res = NULL;
+            free(m);
+            s_res_e = s_res_l = 0;
+            s_codec = C_OUTRO;
+            encher = true;
+            tocou = info_dita = false;
+            falhas = 0;
+            s_limpar = false;
+            continue;
+        }
         if (!h) {
             if (s_codec == C_OUTRO || !pcm) { vTaskDelay(pdMS_TO_TICKS(100)); continue; }
             h = abrir_dec(s_codec);
+            if (!h && s_trocou) {   // memória partida depois de trocar de formato: recomeça já na rádio nova
+                ESP_LOGW(TAG, "a reiniciar para abrir o formato da rádio nova");
+                vTaskDelay(pdMS_TO_TICKS(100));
+                esp_restart();
+            }
             if (!h) { g_sit = SIT_ERRO_SOM; vTaskDelay(pdMS_TO_TICKS(5000)); continue; }
             if (!s_res) {
                 size_t r = s_codec == C_AAC ? RES_AAC : RES_MP3;
@@ -212,7 +310,7 @@ static void tarefa_som(void *x)
             }
         }
         if (encher) {   // junta som antes de começar (ou depois de um corte)
-            if (res_ha() < s_res_n * 3) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
+            if (!s_res || res_ha() < s_res_n * 3) { vTaskDelay(pdMS_TO_TICKS(50)); continue; }
             encher = false;
             if (!s_desde) s_desde = esp_timer_get_time();
         }
@@ -284,8 +382,15 @@ size_t radio_ler_pcm(uint8_t *d, size_t n)
     return fr * 4;
 }
 
+void radio_mudar(int passo) { s_passo += passo; }   // chamado pelo Bluetooth: só regista
+void radio_ir(int n) { if (n >= 1 && n <= s_n) s_ir = n - 1; }
+
 void radio_estado(char *out, size_t n)
 {
+    int k = snprintf(out, n, "rádio %d/%d %s | ", s_idx + 1, s_n, s_nome);
+    if (k < 0 || (size_t)k >= n) return;
+    out += k;
+    n -= k;
     snprintf(out, n, "reserva %u%%, %lu kB baixados, %lu cortes, %lu quedas, a tocar há %lld min",
              s_res ? (unsigned)(res_ha() * 25 / s_res_n) : 0, (unsigned long)s_bytes / 1024,
              (unsigned long)s_cortes, (unsigned long)s_quedas,
@@ -294,6 +399,17 @@ void radio_estado(char *out, size_t n)
 
 void radio_iniciar(void)
 {
+    s_n = lista_total();
+    int16_t a = 0;
+    nvs_handle_t h;
+    if (nvs_open("radio", NVS_READONLY, &h) == ESP_OK) { nvs_get_i16(h, "atual", &a); nvs_close(h); }
+    if (!escolher(a)) {   // sem lista do app: a rádio da configuração
+        s_n = 0;
+        s_idx = -1;
+        snprintf(s_url, sizeof s_url, "%s", g_cfg.url);
+        snprintf(s_nome, sizeof s_nome, "rádio da configuração");
+    }
+    ESP_LOGI(TAG, "a tocar %s (%s)", s_nome, s_url);
     esp_mp3_dec_register();
     esp_aac_dec_register();
     s_pcm = malloc(PCM_N * 4);
