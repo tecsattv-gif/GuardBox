@@ -62,6 +62,8 @@ Ler os dados exige, no tacógrafo com o cartão de condução inserido, responde
 - **Wi-Fi da ponte (desde a 0.2.0):** o Wi-Fi do ESP32-C6 da placa grande não apanha redes, por isso a ponte liga-se ao hotspot do celular e faz pela placa todos os pedidos à internet (atualização, base de radares e parks, Firebase). A rede escolhida no ecrã Wi-Fi do GuardBox é mandada à ponte; a procura de redes junta as que a ponte vê. Se o Wi-Fi próprio da placa ligar (por exemplo com uma antena IPEX), é esse que se usa.
 - **A ponte atualiza-se sozinha:** 90 s depois de o GuardBox arrancar (com a ponte no Wi-Fi), ele pede-lhe que instale a mesma versão (`guardbox-ponte.bin` da Release); ela não regrava se já tiver essa versão. Desde a 0.3.0 a ponte faz **uma ligação segura de cada vez** (sem PSRAM não há memória para duas): antes, a atualização dela falhava porque a placa fazia pedidos à internet ao mesmo tempo. Agora a placa não pede nada enquanto a ponte se atualiza, e a ponte tenta até 3 vezes. Tem duas áreas de programa e volta à anterior se a nova não arrancar.
 
+> **Teste à parte:** a pasta [`radio-bt/`](radio-bt/README.md) tem um programa para a mesma ESP32 que toca as rádios da lista do app WebRádio por Bluetooth no rádio do caminhão (troca com ▶| |◀). Não entra nas versões do GuardBox.
+
 **Gravar a ponte (só uma vez, pelo micro-USB):** arquivo `guardbox-ponte-completo.bin` (em Releases ou no artefato do Actions), endereço `0x0`, com o ESP Web Flasher no Chrome/Edge ou o app ESPFlash no celular. Se não gravar, segurar o botão **BOOT** da ESP32 ao ligar o cabo.
 
 Protocolo entre a ponte e a placa (UART **921600**, linhas de texto; textos livres em base64, dados da internet com CRC32):

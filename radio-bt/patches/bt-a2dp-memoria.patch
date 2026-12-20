@@ -1,0 +1,32 @@
+diff --git a/components/bt/host/bluedroid/btc/profile/std/a2dp/btc_a2dp_source.c b/components/bt/host/bluedroid/btc/profile/std/a2dp/btc_a2dp_source.c
+index 07dd7953..0ba56d22 100644
+--- a/components/bt/host/bluedroid/btc/profile/std/a2dp/btc_a2dp_source.c
++++ b/components/bt/host/bluedroid/btc/profile/std/a2dp/btc_a2dp_source.c
+@@ -93,7 +93,7 @@ enum {
+ #endif
+ 
+ /* Middle quality quality setting @ 44.1 khz */
+-#define DEFAULT_SBC_BITRATE                    328
++#define DEFAULT_SBC_BITRATE                    240 /* GuardBox: menos tempo de antena, partilhada com o Wi-Fi */
+ 
+ /*
+  * CONGESTION COMPENSATION CTRL ::
+@@ -116,7 +116,7 @@ enum {
+ 
+ /* 5 frames is equivalent to 6.89*5*2.9 ~= 100 ms @ 44.1 khz, 20 ms mediatick */
+ #define MAX_OUTPUT_A2DP_FRAME_QUEUE_SZ         (5)
+-#define MAX_OUTPUT_A2DP_SRC_FRAME_QUEUE_SZ     (27) // 18 for 20ms tick
++#define MAX_OUTPUT_A2DP_SRC_FRAME_QUEUE_SZ     (24) // 18 for 20ms tick
+ 
+ #define BTC_A2DP_SRC_DATA_QUEUE_IDX            (1)
+ 
+@@ -1322,7 +1322,8 @@ static void btc_media_aa_prep_sbc_2_send(UINT8 nb_frame)
+                              a2dp_source_local_param.btc_aa_src_cb.encoder.s16NumOfBlocks;
+ 
+     while (nb_frame) {
+-        if (NULL == (p_buf = osi_malloc(BTC_MEDIA_AA_BUF_SIZE))) {
++        /* GuardBox: so o tamanho do pacote (MTU), em vez de 4112 bytes fixos */
++        if (NULL == (p_buf = osi_malloc(sizeof(BT_HDR) + BTC_MEDIA_AA_SBC_OFFSET + a2dp_source_local_param.btc_aa_src_cb.TxAaMtuSize + 32))) {
+             APPL_TRACE_ERROR ("ERROR btc_media_aa_prep_sbc_2_send no buffer TxCnt %d ",
+                               fixed_queue_length(a2dp_source_local_param.btc_aa_src_cb.TxAaQ));
+             return;
