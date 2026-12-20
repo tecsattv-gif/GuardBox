@@ -17,21 +17,23 @@ static const char PAG[] =
 "<!doctype html><html lang=pt><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
 "<title>GuardBox Rádio</title><style>body{font:17px sans-serif;background:#12161c;color:#eee;max-width:460px;margin:auto;padding:18px}"
 "label{display:block;margin:16px 0 6px;font-weight:bold}input,select,button{width:100%;box-sizing:border-box;padding:13px;font-size:17px;border-radius:9px;border:1px solid #566;background:#1d242d;color:#eee}"
-"button{background:#1b8f4d;border:0;margin-top:22px;font-weight:bold}small{color:#b4bcc6;line-height:1.4;display:block;margin-top:5px}</style>"
+"button{background:#1b8f4d;border:0;margin-top:22px;font-weight:bold}small{color:#b4bcc6;line-height:1.4;display:block;margin-top:5px}.n{background:#2a3644;margin-top:8px;font-weight:normal;text-align:left}.n2{background:#2f5d8a;margin-top:12px}</style>"
 "<h2>GuardBox Rádio</h2><form method=post action=/guardar>"
 "<label for=s>Nome do Wi-Fi (hotspot do celular)</label><input id=s name=s list=w maxlength=32 required autocapitalize=off autocomplete=off><datalist id=w></datalist>"
 "<small>Escreva igual ao celular, com maiúsculas e espaços. Tem de ser 2,4 GHz.</small>"
-"<label for=p>Senha do Wi-Fi</label><input id=p name=p maxlength=64 autocapitalize=off autocomplete=off>"
+"<label for=p>Senha do Wi-Fi</label><input id=p name=p maxlength=64 autocapitalize=off autocomplete=off><small>Deixe vazio para manter a senha já guardada.</small>"
 "<label for=c>Código da lista do app WebRádio</label><input id=c name=c maxlength=24 autocapitalize=characters autocomplete=off>"
 "<small>No app: Configurações &gt; Geral &gt; Sincronizar celulares. Com o código, as rádios são as do app e trocam-se com ▶| e |◀ no rádio do caminhão.</small>"
 "<label for=u>Rádio sem lista (opcional)</label><input id=u name=u maxlength=159><small>Só se não usar o código: endereço que começa por http://</small>"
 "<h3 style='margin-top:30px'>Bluetooth</h3><small>Ligado a: <b id=a>nenhum</b></small>"
 "<label style='font-weight:normal;display:flex;gap:10px;align-items:center'><input type=checkbox id=e name=e value=1 style='width:26px;height:26px'>Esquecer este e ligar a outro</label>"
 "<div id=x style='display:none'><label for=b>Nome do aparelho novo</label><input id=b name=b list=v maxlength=32 autocapitalize=off autocomplete=off><datalist id=v></datalist>"
+"<button type=button id=pr class=n2>Procurar aparelhos</button><small id=st></small><div id=r></div>"
 "<small>Basta uma parte do nome, por exemplo JBL. Deixe vazio para voltar ao rádio Pioneer do caminhão. Ponha o aparelho em modo de emparelhar antes de guardar. PIN 0000, se pedir.</small></div>"
 "<button>Guardar e ligar</button></form><script>"
 "const q=i=>document.getElementById(i),op=(l,n)=>{let o=document.createElement('option');o.value=n;q(l).append(o)};"
 "q('e').onchange=()=>q('x').style.display=q('e').checked?'block':'none';"
+"const fim=t=>{q('st').textContent=t;q('pr').disabled=0},mos=v=>{q('r').textContent='';v.forEach(n=>{let b=document.createElement('button');b.type='button';b.className='n';b.textContent=n;b.onclick=()=>{q('b').value=n;q('st').textContent='Escolhido: '+n+'. Agora toque em Guardar e ligar.'};q('r').append(b)})},ver=()=>fetch('/vistos').then(r=>r.json()).then(d=>{mos(d.v);if(d.a)setTimeout(ver,2000);else fim(d.v.length?'Toque no nome do aparelho para o escolher.':'Não encontrei nada. Ponha o aparelho em modo de emparelhar e procure outra vez.')}).catch(()=>setTimeout(ver,3000));q('pr').onclick=()=>{q('pr').disabled=1;q('st').textContent='A procurar, até 30 segundos. Deixe o aparelho em modo de emparelhar.';fetch('/procurar').then(r=>{if(!r.ok)throw 0;ver()}).catch(()=>fim('Não deu para procurar. Tente outra vez.'))};"
 "fetch('/dados').then(r=>r.json()).then(d=>{q('u').value=d.u;q('s').value=d.s;q('c').value=d.c;q('b').value=d.b;if(d.a)q('a').textContent=d.a;d.w.forEach(n=>op('w',n));d.v.forEach(n=>op('v',n))});"
 "</script></html>";
 
@@ -94,6 +96,21 @@ static esp_err_t h_dados(httpd_req_t *r)
     return e;
 }
 
+static esp_err_t h_procurar(httpd_req_t *r)
+{
+    if (!bt_procura_iniciar()) return httpd_resp_send_500(r);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, "{}");
+}
+
+static esp_err_t h_vistos(httpd_req_t *r)
+{
+    char o[900];
+    bt_procura_json(o, sizeof o);
+    httpd_resp_set_type(r, "application/json");
+    return httpd_resp_sendstr(r, o);
+}
+
 static void reiniciar(void *x) { vTaskDelay(pdMS_TO_TICKS(1500)); esp_restart(); }
 
 static esp_err_t h_guardar(httpd_req_t *r)
@@ -122,7 +139,7 @@ static esp_err_t h_guardar(httpd_req_t *r)
     if (!g.ssid[0] || !url_ler(g.url, &u) || (senha[0] && strlen(senha) < 8) || !lista_guardar_codigo(cod))
         return httpd_resp_sendstr(r, "<meta charset=utf-8><meta name=viewport content='width=device-width'><h2>Falta corrigir</h2><p>Confira o nome do Wi-Fi, a senha (8 letras ou mais), o código do app (16 letras e números) e o endereço (http://...).</p><a href=/>Voltar</a>");
     if (cod[0]) { nvs_handle_t h; if (nvs_open("radio", NVS_READWRITE, &h) == ESP_OK) { nvs_set_u8(h, "baixar", 1); nvs_commit(h); nvs_close(h); } }
-    strcpy(g.senha, senha);
+    if (senha[0]) strcpy(g.senha, senha);   // vazio = fica a senha guardada
     g_cfg = g;
     cfg_guardar();
     if (esq[0]) {   // esquecer o aparelho Bluetooth e procurar outro ao reiniciar
@@ -178,7 +195,9 @@ void config_web_iniciar(void)
         {.uri = "/", .method = HTTP_GET, .handler = h_pag},
         {.uri = "/dados", .method = HTTP_GET, .handler = h_dados},
         {.uri = "/guardar", .method = HTTP_POST, .handler = h_guardar},
+        {.uri = "/procurar", .method = HTTP_GET, .handler = h_procurar},
+        {.uri = "/vistos", .method = HTTP_GET, .handler = h_vistos},
     };
-    for (int i = 0; i < 3; i++) httpd_register_uri_handler(h, &us[i]);
+    for (int i = 0; i < 5; i++) httpd_register_uri_handler(h, &us[i]);
     ESP_LOGI("config", "CONFIGURAR: ligue o celular ao Wi-Fi \"%s\" (senha %s) e abra http://192.168.4.1", AP_NOME, AP_SENHA);
 }

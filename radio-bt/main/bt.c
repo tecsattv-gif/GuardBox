@@ -378,3 +378,79 @@ void bt_iniciar(void)
     }
     xTaskCreate(tarefa, "bt_ctl", 4096, NULL, 4, NULL);
 }
+
+// ---- procura pedida na página de configuração ----
+// No modo de configuração o rádio (A2DP) não arranca: liga-se só o Bluetooth básico para ver o que há à volta.
+static volatile bool s_proc_ativa;
+static bool s_bt_basico;
+
+static void proc_gravar(void)
+{
+    char v[300];
+    size_t k = 0;
+    v[0] = 0;
+    for (int i = 0; i < s_nap; i++)
+        if (s_ap[i].nome[0] && k + strlen(s_ap[i].nome) + 2 < sizeof v)
+            k += snprintf(v + k, sizeof v - k, "%s%s", k ? "\n" : "", s_ap[i].nome);
+    if (k) nvs_txt_gravar("bt_vistos", v);
+}
+
+static void proc_tarefa(void *x)
+{
+    s_nap = 0;
+    s_busca = true;
+    ESP_LOGI(TAG, "página: a procurar aparelhos Bluetooth...");
+    if (esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, 8, 0) != ESP_OK) s_busca = false;
+    for (int i = 0; i < 150 && s_busca; i++) vTaskDelay(pdMS_TO_TICKS(100));
+    if (s_busca) { esp_bt_gap_cancel_discovery(); vTaskDelay(pdMS_TO_TICKS(500)); s_busca = false; }
+    // muitos aparelhos não dizem o nome na procura: pergunta-se a cada um (até 6)
+    for (int i = 0, k = 0; i < s_nap && k < 6; i++) {
+        if (s_ap[i].nome[0]) continue;
+        k++;
+        esp_bt_gap_read_remote_name(s_ap[i].bda);
+        for (int j = 0; j < 30 && !s_ap[i].nome[0]; j++) vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    proc_gravar();
+    ESP_LOGI(TAG, "página: procura terminada, %d aparelhos", s_nap);
+    s_proc_ativa = false;
+    vTaskDelete(NULL);
+}
+
+bool bt_procura_iniciar(void)
+{
+    if (s_proc_ativa) return true;
+    if (!s_bt_basico) {
+        esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
+        esp_bt_controller_config_t c = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
+        esp_bluedroid_config_t b = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
+        if (esp_bt_controller_init(&c) != ESP_OK || esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT) != ESP_OK ||
+            esp_bluedroid_init_with_cfg(&b) != ESP_OK || esp_bluedroid_enable() != ESP_OK) {
+            ESP_LOGE(TAG, "página: o Bluetooth não arrancou");
+            return false;
+        }
+        esp_bt_gap_register_callback(gap_cb);
+        esp_bt_gap_set_device_name(NOME_BT);
+        s_bt_basico = true;
+    }
+    s_proc_ativa = true;
+    if (xTaskCreate(proc_tarefa, "bt_proc", 3072, NULL, 4, NULL) != pdPASS) { s_proc_ativa = false; return false; }
+    return true;
+}
+
+void bt_procura_json(char *o, size_t max)
+{
+    size_t k = snprintf(o, max, "{\"a\":%s,\"v\":[", s_proc_ativa ? "true" : "false");
+    bool usado[16] = {0};
+    // os mais perto primeiro; aparelhos sem nome ficam de fora
+    for (int n = 0; n < s_nap; n++) {
+        int m = -1;
+        for (int i = 0; i < s_nap; i++)
+            if (!usado[i] && s_ap[i].nome[0] && (m < 0 || s_ap[i].rssi > s_ap[m].rssi)) m = i;
+        if (m < 0) break;
+        usado[m] = true;
+        char t[90];
+        if (!json_txt(s_ap[m].nome, t, sizeof t) || k + strlen(t) + 6 > max) continue;
+        k += snprintf(o + k, max - k, "%s\"%s\"", o[k - 1] == '[' ? "" : ",", t);
+    }
+    snprintf(o + k, max - k, "]}");
+}

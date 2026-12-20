@@ -31,6 +31,9 @@ extern volatile bool g_tocando;   // o rádio do caminhão está a receber som
 
 // bt.c
 void bt_iniciar(void);
+// procura pedida na página de configuração (só no modo de configuração, sem A2DP)
+bool bt_procura_iniciar(void);
+void bt_procura_json(char *out, size_t max);   // {"a":a procurar,"v":[nomes]}
 bool bt_escolher(int n);   // ligar ao aparelho n da procura
 void bt_esquecer(void);
 bool bt_ligado(void);

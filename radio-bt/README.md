@@ -19,6 +19,8 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
 
+**0.2.7:** botão **Procurar aparelhos** na página de configuração (dentro de "Esquecer este e ligar a outro"): a placa liga só o Bluetooth básico (sem A2DP), procura durante cerca de 10 s, pergunta o nome aos aparelhos que não o dizem (até 6) e mostra a lista, os mais perto primeiro; tocar num nome preenche o campo. Novos endereços `/procurar` e `/vistos`. A senha do Wi-Fi deixada vazia na página passa a manter a senha guardada (antes apagava-a).
+
 **0.2.6:** escolha do aparelho Bluetooth na página de configuração (esquecer o atual e ligar a outro pelo nome) e comando `aparelho` na consola. O nome escolhido, o do aparelho ligado e os vistos ficam em chaves à parte (`bt_nome`, `bt_atual`, `bt_vistos`), por isso a atualização não apaga o Wi-Fi guardado. Compilar sem acesso ao registo de componentes: copiar `esp_audio_codec` 2.4.1 de github.com/espressif/esp-adf-libs para `components/` e compilar com `IDF_COMPONENT_MANAGER=0`.
 
 **0.2.5:** o comando `avrcp` mostrou `[30 10(3) 11 30]`: o Pioneer pergunta que avisos a placa dá (10(3)), a resposta vinha vazia e por isso nunca pedia o título. O ESP-IDF só deixava dar avisos de volume; o patch passa a permitir "faixa nova" e "estado de reprodução" e a enviá-los.
