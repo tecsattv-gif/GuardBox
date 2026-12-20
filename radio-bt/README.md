@@ -15,9 +15,12 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Consola, Bluetooth:** `aparelho NOME` (esquece o atual e reinicia a procurar esse nome), `bt NÚMERO` (liga ao aparelho visto com esse número), `esquecer`.
 - **Consola, lista do app:** `codigo` + código, `atualizar` (reinicia e baixa a lista), `lista` (rádios guardadas com o número), `tocar N`, `proxima`, `anterior`, `avrcp` (pedidos do rádio do caminhão).
 - **Emparelhar:** aparece como **GuardBox Radio**; PIN `0000` se o rádio pedir.
+- **Escolher o Wi-Fi pela página:** o botão **🔍 Buscar redes Wi-Fi** procura as redes à volta (uns 3 s) e mostra-as do sinal mais forte para o mais fraco, com 🔒 nas que têm senha. Tocar numa rede põe o nome no campo e passa para a senha. Só aparecem redes de 2,4 GHz.
 - **Trocar de aparelho Bluetooth pela página:** na parte **Bluetooth** aparece a que aparelho está ligada. Marcar **Esquecer este e ligar a outro**, escrever uma parte do nome do aparelho novo (ex.: `JBL`; a lista mostra os vistos na última procura) e guardar. A placa reinicia, apaga os emparelhamentos antigos, procura e liga ao aparelho com esse nome. Nome vazio = volta a procurar o rádio Pioneer. O aparelho tem de estar em modo de emparelhar. Na consola: `aparelho NOME` (ou só `aparelho` para o Pioneer).
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
+
+**0.2.7:** botão **Buscar redes Wi-Fi** na página de configuração (rota `/redes`, busca curta em cada canal para a rede GuardBox-Radio não cair), lista com sinal e cadeado, toque para escolher.
 
 **0.2.6:** escolha do aparelho Bluetooth na página de configuração (esquecer o atual e ligar a outro pelo nome) e comando `aparelho` na consola. O nome escolhido, o do aparelho ligado e os vistos ficam em chaves à parte (`bt_nome`, `bt_atual`, `bt_vistos`), por isso a atualização não apaga o Wi-Fi guardado. Compilar sem acesso ao registo de componentes: copiar `esp_audio_codec` 2.4.1 de github.com/espressif/esp-adf-libs para `components/` e compilar com `IDF_COMPONENT_MANAGER=0`.
 

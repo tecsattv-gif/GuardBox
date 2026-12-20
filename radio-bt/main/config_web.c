@@ -17,10 +17,12 @@ static const char PAG[] =
 "<!doctype html><html lang=pt><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
 "<title>GuardBox Rádio</title><style>body{font:17px sans-serif;background:#12161c;color:#eee;max-width:460px;margin:auto;padding:18px}"
 "label{display:block;margin:16px 0 6px;font-weight:bold}input,select,button{width:100%;box-sizing:border-box;padding:13px;font-size:17px;border-radius:9px;border:1px solid #566;background:#1d242d;color:#eee}"
-"button{background:#1b8f4d;border:0;margin-top:22px;font-weight:bold}small{color:#b4bcc6;line-height:1.4;display:block;margin-top:5px}</style>"
+"button{background:#1b8f4d;border:0;margin-top:22px;font-weight:bold}small{color:#b4bcc6;line-height:1.4;display:block;margin-top:5px}"
+".r{display:flex;justify-content:space-between;padding:12px;margin-top:6px;border-radius:9px;background:#1d242d;border:1px solid #566}.r.s{border-color:#1b8f4d;background:#173323}</style>"
 "<h2>GuardBox Rádio</h2><form method=post action=/guardar>"
 "<label for=s>Nome do Wi-Fi (hotspot do celular)</label><input id=s name=s list=w maxlength=32 required autocapitalize=off autocomplete=off><datalist id=w></datalist>"
-"<small>Escreva igual ao celular, com maiúsculas e espaços. Tem de ser 2,4 GHz.</small>"
+"<button type=button id=bw style='background:#2d5d8a;margin-top:10px'>🔍 Buscar redes Wi-Fi</button><div id=lw></div>"
+"<small>Toque numa rede para escolher, ou escreva o nome igual ao celular. Só aparecem redes de 2,4 GHz: se o hotspot não aparecer, mude-o para 2,4 GHz e busque de novo.</small>"
 "<label for=p>Senha do Wi-Fi</label><input id=p name=p maxlength=64 autocapitalize=off autocomplete=off>"
 "<label for=c>Código da lista do app WebRádio</label><input id=c name=c maxlength=24 autocapitalize=characters autocomplete=off>"
 "<small>No app: Configurações &gt; Geral &gt; Sincronizar celulares. Com o código, as rádios são as do app e trocam-se com ▶| e |◀ no rádio do caminhão.</small>"
@@ -32,10 +34,18 @@ static const char PAG[] =
 "<button>Guardar e ligar</button></form><script>"
 "const q=i=>document.getElementById(i),op=(l,n)=>{let o=document.createElement('option');o.value=n;q(l).append(o)};"
 "q('e').onchange=()=>q('x').style.display=q('e').checked?'block':'none';"
-"fetch('/dados').then(r=>r.json()).then(d=>{q('u').value=d.u;q('s').value=d.s;q('c').value=d.c;q('b').value=d.b;if(d.a)q('a').textContent=d.a;d.w.forEach(n=>op('w',n));d.v.forEach(n=>op('v',n))});"
+"const sn=r=>r>-60?'▂▄▆█':r>-70?'▂▄▆':r>-80?'▂▄':'▂',"
+"mw=l=>{q('w').innerHTML='';l.forEach(x=>op('w',x.n))},"
+"lw=l=>{let d=q('lw');d.innerHTML='';if(!l.length){d.innerHTML='<small>Nenhuma rede encontrada. Ligue o hotspot em 2,4 GHz e busque de novo.</small>';return}"
+"l.forEach(x=>{let e=document.createElement('div');e.className='r'+(x.n==q('s').value?' s':'');e.textContent=(x.l?'🔒 ':'')+x.n;"
+"let f=document.createElement('span');f.textContent=sn(x.r);e.append(f);e.onclick=()=>{q('s').value=x.n;lw(l);q('p').focus()};d.append(e)})};"
+"q('bw').onclick=()=>{let b=q('bw');b.disabled=1;b.textContent='A buscar... (uns 3 segundos)';"
+"fetch('/redes').then(r=>r.json()).then(l=>{mw(l);lw(l)}).catch(()=>{q('lw').innerHTML='<small>Falhou. Confirme que o celular continua na rede GuardBox-Radio e toque de novo.</small>'})"
+".finally(()=>{b.disabled=0;b.textContent='🔍 Buscar redes Wi-Fi'})};"
+"fetch('/dados').then(r=>r.json()).then(d=>{q('u').value=d.u;q('s').value=d.s;q('c').value=d.c;q('b').value=d.b;if(d.a)q('a').textContent=d.a;mw(d.w);d.v.forEach(n=>op('v',n))});"
 "</script></html>";
 
-#define REDES_MAX 700
+#define REDES_MAX 1400
 static char *s_redes;   // só existe no modo de configuração
 
 // registo das ligações, para perceber falhas na placa
@@ -49,6 +59,43 @@ static void fechou(httpd_handle_t h, int s)
 {
     ESP_LOGI("pagina", "ligação %d fechada", s);
     close(s);
+}
+
+// procura as redes à volta e guarda-as em s_redes como [{"n":nome,"r":sinal,"l":senha?}]
+// (busca curta em cada canal, para a rede GuardBox-Radio não cair ao celular)
+static void buscar_redes(void)
+{
+    wifi_scan_config_t sc = {.show_hidden = false, .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+                             .scan_time.active = {.min = 60, .max = 120}};
+    size_t k = 0;
+    s_redes[k++] = '[';
+    if (esp_wifi_scan_start(&sc, true) == ESP_OK) {
+        uint16_t n = 20;
+        wifi_ap_record_t *v = calloc(n, sizeof *v);
+        if (v && esp_wifi_scan_get_ap_records(&n, v) == ESP_OK) {
+            for (int i = 0; i < n; i++) {   // já vêm do sinal mais forte para o mais fraco
+                char t[70];
+                bool rep = !v[i].ssid[0];
+                for (int j = 0; j < i && !rep; j++) rep = !strcmp((char *)v[i].ssid, (char *)v[j].ssid);
+                if (rep || !json_txt((char *)v[i].ssid, t, sizeof t)) continue;
+                if (k + strlen(t) + 30 > REDES_MAX) break;
+                k += snprintf(s_redes + k, REDES_MAX - k, "%s{\"n\":\"%s\",\"r\":%d,\"l\":%d}", k > 1 ? "," : "", t,
+                              v[i].rssi, v[i].authmode != WIFI_AUTH_OPEN);
+            }
+        } else
+            esp_wifi_clear_ap_list();
+        free(v);
+    }
+    snprintf(s_redes + k, REDES_MAX - k, "]");
+    ESP_LOGI("pagina", "busca de redes: %s", s_redes);
+}
+
+static esp_err_t h_redes(httpd_req_t *r)
+{
+    buscar_redes();
+    httpd_resp_set_type(r, "application/json");
+    httpd_resp_set_hdr(r, "Cache-Control", "no-store");
+    return httpd_resp_sendstr(r, s_redes);
 }
 
 static esp_err_t h_pag(httpd_req_t *r)
@@ -74,7 +121,7 @@ static void vistos_json(char *o, size_t max)
 
 static esp_err_t h_dados(httpd_req_t *r)
 {
-    const size_t M = 2000;
+    const size_t M = 2800;
     char *o = malloc(M);
     if (!o) return httpd_resp_send_500(r);
     char u[330], s[70], c[24], bn[33], b[70], at[40], a[90], v[400];
@@ -149,22 +196,7 @@ void config_web_iniciar(void)
     wifi_config_t a = {.ap = {.ssid = AP_NOME, .password = AP_SENHA, .channel = 6, .max_connection = 2, .authmode = WIFI_AUTH_WPA2_PSK}};
     esp_wifi_set_config(WIFI_IF_AP, &a);
     ESP_ERROR_CHECK(esp_wifi_start());
-    if (esp_wifi_scan_start(NULL, true) == ESP_OK) {
-        uint16_t n = 10;
-        wifi_ap_record_t *v = calloc(n, sizeof *v);
-        if (v && esp_wifi_scan_get_ap_records(&n, v) == ESP_OK) {
-            size_t k = 0;
-            s_redes[k++] = '[';
-            for (int i = 0; i < n; i++) {
-                char t[70];
-                if (!json_txt((char *)v[i].ssid, t, sizeof t)) continue;
-                if (k + strlen(t) + 5 > REDES_MAX) break;
-                k += snprintf(s_redes + k, REDES_MAX - k, "%s\"%s\"", k > 1 ? "," : "", t);
-            }
-            snprintf(s_redes + k, REDES_MAX - k, "]");
-        }
-        free(v);
-    }
+    buscar_redes();
     httpd_handle_t h = NULL;
     httpd_config_t c = HTTPD_DEFAULT_CONFIG();
     c.stack_size = 6144;
@@ -178,7 +210,8 @@ void config_web_iniciar(void)
         {.uri = "/", .method = HTTP_GET, .handler = h_pag},
         {.uri = "/dados", .method = HTTP_GET, .handler = h_dados},
         {.uri = "/guardar", .method = HTTP_POST, .handler = h_guardar},
+        {.uri = "/redes", .method = HTTP_GET, .handler = h_redes},
     };
-    for (int i = 0; i < 3; i++) httpd_register_uri_handler(h, &us[i]);
+    for (int i = 0; i < 4; i++) httpd_register_uri_handler(h, &us[i]);
     ESP_LOGI("config", "CONFIGURAR: ligue o celular ao Wi-Fi \"%s\" (senha %s) e abra http://192.168.4.1", AP_NOME, AP_SENHA);
 }
