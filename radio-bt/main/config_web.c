@@ -25,8 +25,14 @@ static const char PAG[] =
 "<label for=c>Código da lista do app WebRádio</label><input id=c name=c maxlength=24 autocapitalize=characters autocomplete=off>"
 "<small>No app: Configurações &gt; Geral &gt; Sincronizar celulares. Com o código, as rádios são as do app e trocam-se com ▶| e |◀ no rádio do caminhão.</small>"
 "<label for=u>Rádio sem lista (opcional)</label><input id=u name=u maxlength=159><small>Só se não usar o código: endereço que começa por http://</small>"
+"<h3 style='margin-top:30px'>Bluetooth</h3><small>Ligado a: <b id=a>nenhum</b></small>"
+"<label style='font-weight:normal;display:flex;gap:10px;align-items:center'><input type=checkbox id=e name=e value=1 style='width:26px;height:26px'>Esquecer este e ligar a outro</label>"
+"<div id=x style='display:none'><label for=b>Nome do aparelho novo</label><input id=b name=b list=v maxlength=32 autocapitalize=off autocomplete=off><datalist id=v></datalist>"
+"<small>Basta uma parte do nome, por exemplo JBL. Deixe vazio para voltar ao rádio Pioneer do caminhão. Ponha o aparelho em modo de emparelhar antes de guardar. PIN 0000, se pedir.</small></div>"
 "<button>Guardar e ligar</button></form><script>"
-"const q=i=>document.getElementById(i);fetch('/dados').then(r=>r.json()).then(d=>{q('u').value=d.u;q('s').value=d.s;q('c').value=d.c;d.w.forEach(n=>{let o=document.createElement('option');o.value=n;q('w').append(o)})});"
+"const q=i=>document.getElementById(i),op=(l,n)=>{let o=document.createElement('option');o.value=n;q(l).append(o)};"
+"q('e').onchange=()=>q('x').style.display=q('e').checked?'block':'none';"
+"fetch('/dados').then(r=>r.json()).then(d=>{q('u').value=d.u;q('s').value=d.s;q('c').value=d.c;q('b').value=d.b;if(d.a)q('a').textContent=d.a;d.w.forEach(n=>op('w',n));d.v.forEach(n=>op('v',n))});"
 "</script></html>";
 
 #define REDES_MAX 700
@@ -52,15 +58,36 @@ static esp_err_t h_pag(httpd_req_t *r)
     return httpd_resp_send(r, PAG, HTTPD_RESP_USE_STRLEN);
 }
 
+// nomes vistos na última procura de Bluetooth, como lista JSON
+static void vistos_json(char *o, size_t max)
+{
+    char v[300], t[90];
+    size_t k = 0;
+    nvs_txt_ler("bt_vistos", v, sizeof v);
+    o[k++] = '[';
+    for (char *l = strtok(v, "\n"); l; l = strtok(NULL, "\n")) {
+        if (!json_txt(l, t, sizeof t) || k + strlen(t) + 5 > max) continue;
+        k += snprintf(o + k, max - k, "%s\"%s\"", k > 1 ? "," : "", t);
+    }
+    snprintf(o + k, max - k, "]");
+}
+
 static esp_err_t h_dados(httpd_req_t *r)
 {
-    char *o = malloc(1200);
+    const size_t M = 2000;
+    char *o = malloc(M);
     if (!o) return httpd_resp_send_500(r);
-    char u[330], s[70], c[24];
+    char u[330], s[70], c[24], bn[33], b[70], at[40], a[90], v[400];
     json_txt(g_cfg.url, u, sizeof u);
     json_txt(g_cfg.ssid, s, sizeof s);
     lista_codigo(c, sizeof c);
-    snprintf(o, 1200, "{\"u\":\"%s\",\"s\":\"%s\",\"c\":\"%s\",\"w\":%s}", u, s, c, s_redes);
+    nvs_txt_ler("bt_nome", bn, sizeof bn);
+    json_txt(bn, b, sizeof b);
+    nvs_txt_ler("bt_atual", at, sizeof at);
+    if (!at[0] && g_cfg.tem_bda) snprintf(at, sizeof at, "%02X:%02X:%02X:%02X:%02X:%02X", g_cfg.bda[0], g_cfg.bda[1], g_cfg.bda[2], g_cfg.bda[3], g_cfg.bda[4], g_cfg.bda[5]);
+    json_txt(at, a, sizeof a);
+    vistos_json(v, sizeof v);
+    snprintf(o, M, "{\"u\":\"%s\",\"s\":\"%s\",\"c\":\"%s\",\"b\":\"%s\",\"a\":\"%s\",\"v\":%s,\"w\":%s}", u, s, c, b, a, v, s_redes);
     httpd_resp_set_type(r, "application/json");
     esp_err_t e = httpd_resp_sendstr(r, o);
     free(o);
@@ -82,12 +109,14 @@ static esp_err_t h_guardar(httpd_req_t *r)
     }
     c[n] = 0;
     cfg_t g = g_cfg;
-    char senha[65], cod[40];
+    char senha[65], cod[40], esq[4], bnome[33];
     url_t u;
     form_campo(c, "s", g.ssid, sizeof g.ssid);
     form_campo(c, "p", senha, sizeof senha);
     form_campo(c, "u", g.url, sizeof g.url);
     form_campo(c, "c", cod, sizeof cod);
+    form_campo(c, "e", esq, sizeof esq);
+    form_campo(c, "b", bnome, sizeof bnome);
     if (!g.url[0]) strcpy(g.url, URL_PADRAO);
     httpd_resp_set_type(r, "text/html; charset=utf-8");
     if (!g.ssid[0] || !url_ler(g.url, &u) || (senha[0] && strlen(senha) < 8) || !lista_guardar_codigo(cod))
@@ -96,7 +125,16 @@ static esp_err_t h_guardar(httpd_req_t *r)
     strcpy(g.senha, senha);
     g_cfg = g;
     cfg_guardar();
-    httpd_resp_sendstr(r, "<meta charset=utf-8><meta name=viewport content='width=device-width'><h2>Guardado</h2><p>A ESP32 vai reiniciar. Ligue o hotspot do celular e procure &quot;GuardBox Radio&quot; no Bluetooth do rádio do caminhão.</p>");
+    if (esq[0]) {   // esquecer o aparelho Bluetooth e procurar outro ao reiniciar
+        bt_mudar_aparelho(bnome);
+        char t[400], nj[70];
+        snprintf(nj, sizeof nj, "%s", bnome);   // só como texto na página
+        for (char *p = nj; *p; p++) if (*p == '<' || *p == '>' || *p == '&') *p = ' ';
+        snprintf(t, sizeof t, "<meta charset=utf-8><meta name=viewport content='width=device-width'><h2>Guardado</h2><p>A ESP32 vai reiniciar, esquecer o aparelho antigo e procurar <b>%s</b>.</p><p>Ligue o hotspot do celular e deixe o aparelho novo em modo de emparelhar. Se pedir PIN, é 0000.</p>",
+                 bnome[0] ? nj : "o rádio Pioneer do caminhão");
+        httpd_resp_sendstr(r, t);
+    } else
+        httpd_resp_sendstr(r, "<meta charset=utf-8><meta name=viewport content='width=device-width'><h2>Guardado</h2><p>A ESP32 vai reiniciar. Ligue o hotspot do celular e procure &quot;GuardBox Radio&quot; no Bluetooth do rádio do caminhão.</p>");
     xTaskCreate(reiniciar, "rst", 2048, NULL, 3, NULL);
     return ESP_OK;
 }

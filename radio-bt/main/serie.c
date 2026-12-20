@@ -22,7 +22,8 @@ static void ajuda(void)
 {
     printf("\n=== CONFIGURAR PELA CONSOLA ===\nEnvie uma linha de cada vez:\n  rede NOME-DO-HOTSPOT\n  senha SENHA-DO-HOTSPOT\n  ligar\n"
            "Lista do app WebRadio: codigo CODIGO-DO-APP | atualizar | lista | tocar N | proxima | anterior | avrcp\n"
-           "(tambem: radio http://endereco | bt NUMERO | esquecer | estado)\n");
+           "Bluetooth: aparelho NOME (ex.: aparelho JBL; vazio = Pioneer) | bt NUMERO | esquecer\n"
+           "(tambem: radio http://endereco | estado)\n");
 }
 
 static void linha(char *l)
@@ -60,7 +61,13 @@ static void linha(char *l)
         if (s_radio) bt_esquecer();
         g_cfg.tem_bda = false;
         cfg_guardar();
+        nvs_txt_gravar("bt_atual", "");
         printf("OK: radio do caminhao esquecido\n");
+    } else if (!strcasecmp(l, "aparelho")) {   // aparelho NOME: esquece o atual e liga a este ao reiniciar
+        bt_mudar_aparelho(v);
+        printf(*v ? "OK: a reiniciar para procurar \"%s\" (ponha-o a emparelhar)\n" : "OK: a reiniciar para procurar o radio Pioneer%s\n", v);
+        vTaskDelay(pdMS_TO_TICKS(500));
+        esp_restart();
     } else if (!strcasecmp(l, "bt")) {
         printf(s_radio && bt_escolher(atoi(v)) ? "OK: a ligar ao aparelho %s\n" : "ERRO: use o numero que aparece em \"visto\" (%s)\n", v);
     } else if (!strcasecmp(l, "codigo")) {

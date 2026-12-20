@@ -5,3 +5,4 @@ ponte/sdkconfig.old
 main/base.bin
 radio-bt/sdkconfig
 radio-bt/sdkconfig.old
+radio-bt/components/

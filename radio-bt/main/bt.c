@@ -3,6 +3,7 @@
 #include "util.h"
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_a2dp_api.h"
 #include "esp_avrc_api.h"
@@ -47,6 +48,15 @@ static uint8_t s_alvo[6];             // a quem ligar
 static volatile bool s_tem_alvo;
 static volatile int s_falhas;
 static volatile int64_t s_busca_fim;
+static char s_nome_alvo[33];          // parte do nome escolhida na página ("" = Pioneer)
+static volatile int s_lig_i = -1;     // aparelho da procura a que ligou (para guardar o nome)
+static volatile bool s_gravar_vistos;
+
+static bool e_o_alvo(const char *n)
+{
+    if (!n[0]) return false;
+    return s_nome_alvo[0] ? strcasestr(n, s_nome_alvo) != NULL : nome_de_radio(n);
+}
 
 bool bt_ligado(void) { return s_lig; }
 
@@ -93,6 +103,8 @@ static void a2d_cb(esp_a2d_cb_event_t ev, esp_a2d_cb_param_t *p)
             s_a_ligar = false;
             s_lig_em = esp_timer_get_time();
             s_parou_em = 0;
+            s_lig_i = -1;
+            for (int i = 0; i < s_nap; i++) if (!memcmp(s_ap[i].bda, p->conn_stat.remote_bda, 6)) s_lig_i = i;
             if (!g_cfg.tem_bda || memcmp(g_cfg.bda, p->conn_stat.remote_bda, 6)) {
                 memcpy(g_cfg.bda, p->conn_stat.remote_bda, 6);
                 g_cfg.tem_bda = true;
@@ -203,7 +215,7 @@ static void gap_cb(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
     switch (ev) {
     case ESP_BT_GAP_DISC_RES_EVT: visto(p); break;
     case ESP_BT_GAP_DISC_STATE_CHANGED_EVT:
-        if (p->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STOPPED) { s_busca = false; s_busca_fim = esp_timer_get_time(); }
+        if (p->disc_st_chg.state == ESP_BT_GAP_DISCOVERY_STOPPED) { s_busca = false; s_busca_fim = esp_timer_get_time(); s_gravar_vistos = true; }
         break;
     case ESP_BT_GAP_READ_REMOTE_NAME_EVT:
         if (p->read_rmt_name.stat == ESP_BT_STATUS_SUCCESS)
@@ -211,6 +223,7 @@ static void gap_cb(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
                 if (!memcmp(s_ap[i].bda, p->read_rmt_name.bda, 6)) {
                     snprintf(s_ap[i].nome, sizeof s_ap[i].nome, "%.39s", (char *)p->read_rmt_name.rmt_name);
                     ESP_LOGI(TAG, "o aparelho %d chama-se %s", i + 1, s_ap[i].nome);
+                    s_gravar_vistos = true;
                 }
         break;
     case ESP_BT_GAP_AUTH_CMPL_EVT:
@@ -233,11 +246,13 @@ static void gap_cb(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
 }
 
 // sem rádio conhecido: procura 10 s, pede os nomes que faltam e liga ao Pioneer mais próximo
+// (ou ao aparelho com o nome escolhido na página)
 static void procurar(int64_t a)
 {
     if (s_busca) return;
     if (!s_nap || a - s_busca_fim > 8000000) {
-        ESP_LOGI(TAG, "a procurar o rádio do caminhão...");
+        if (s_nome_alvo[0]) ESP_LOGI(TAG, "a procurar o aparelho \"%s\"...", s_nome_alvo);
+        else ESP_LOGI(TAG, "a procurar o rádio do caminhão...");
         for (int i = 0; i < s_nap; i++) s_ap[i].pedido = false;
         s_busca = true;
         if (esp_bt_gap_start_discovery(ESP_BT_INQ_MODE_GENERAL_INQUIRY, 8, 0) != ESP_OK) s_busca = false;
@@ -245,7 +260,7 @@ static void procurar(int64_t a)
     }
     int m = -1;
     for (int i = 0; i < s_nap; i++) {
-        if (nome_de_radio(s_ap[i].nome) && (m < 0 || s_ap[i].rssi > s_ap[m].rssi)) m = i;
+        if (e_o_alvo(s_ap[i].nome) && (m < 0 || s_ap[i].rssi > s_ap[m].rssi)) m = i;
     }
     if (m >= 0) {
         ESP_LOGI(TAG, "encontrei %s", s_ap[m].nome);
@@ -253,7 +268,7 @@ static void procurar(int64_t a)
         return;
     }
     for (int i = 0; i < s_nap; i++)
-        if (s_ap[i].som && !s_ap[i].nome[0] && !s_ap[i].pedido) {
+        if ((s_ap[i].som || s_nome_alvo[0]) && !s_ap[i].nome[0] && !s_ap[i].pedido) {
             s_ap[i].pedido = true;
             esp_bt_gap_read_remote_name(s_ap[i].bda);
             s_busca_fim = a;   // dá tempo à resposta
@@ -266,7 +281,22 @@ static void tarefa(void *x)
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(1000));
         int64_t a = esp_timer_get_time();
-        if (s_guardar) { s_guardar = false; cfg_guardar(); }
+        if (s_guardar) {
+            s_guardar = false;
+            cfg_guardar();
+            int i = s_lig_i;
+            if (i >= 0 && i < s_nap && s_ap[i].nome[0]) nvs_txt_gravar("bt_atual", s_ap[i].nome);
+        }
+        if (s_gravar_vistos && !s_busca) {   // nomes para a lista da página de configuração
+            s_gravar_vistos = false;
+            char v[300];
+            size_t k = 0;
+            v[0] = 0;
+            for (int i = 0; i < s_nap; i++)
+                if (s_ap[i].nome[0] && k + strlen(s_ap[i].nome) + 2 < sizeof v)
+                    k += snprintf(v + k, sizeof v - k, "%s%s", k ? "\n" : "", s_ap[i].nome);
+            if (k) nvs_txt_gravar("bt_vistos", v);
+        }
         if (s_lig) {
             // pede para tocar; se o rádio parou (mudou de fonte), espera 15 s antes de tentar outra vez
             if (!g_tocando && a - s_lig_em > 2000000 && a - s_pedido_em > 3000000 && (!s_parou_em || a - s_parou_em > 15000000)) {
@@ -296,6 +326,7 @@ void bt_iniciar(void)
 {
     for (int i = 0; i < 50; i++) s_seno[i] = (int16_t)(5000 * sinf(6.2831853f * i / 50));
     if (g_cfg.tem_bda) { memcpy(s_alvo, g_cfg.bda, 6); s_tem_alvo = true; }
+    nvs_txt_ler("bt_nome", s_nome_alvo, sizeof s_nome_alvo);
     esp_bt_controller_mem_release(ESP_BT_MODE_BLE);
     esp_bt_controller_config_t c = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_bt_controller_init(&c));
@@ -304,6 +335,16 @@ void bt_iniciar(void)
     ESP_ERROR_CHECK(esp_bluedroid_init_with_cfg(&b));
     ESP_ERROR_CHECK(esp_bluedroid_enable());
     esp_bt_gap_register_callback(gap_cb);
+    if (!g_cfg.tem_bda) {   // aparelho esquecido na página: apaga os emparelhamentos antigos
+        int n = esp_bt_gap_get_bond_device_num();
+        if (n > 0) {
+            esp_bd_addr_t *l = calloc(n, sizeof *l);
+            if (l && esp_bt_gap_get_bond_device_list(&n, l) == ESP_OK)
+                for (int i = 0; i < n; i++) esp_bt_gap_remove_bond_device(l[i]);
+            free(l);
+            ESP_LOGI(TAG, "esquecidos %d aparelhos emparelhados", n);
+        }
+    }
     esp_bt_gap_set_device_name(NOME_BT);
     // apresenta-se como telemóvel: muitos rádios só procuram telefones
     esp_bt_cod_t cod = {.major = ESP_BT_COD_MAJOR_DEV_PHONE, .minor = 3, .service = ESP_BT_COD_SRVC_AUDIO | ESP_BT_COD_SRVC_CAPTURING};

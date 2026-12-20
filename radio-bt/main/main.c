@@ -30,6 +30,35 @@ void cfg_guardar(void)
     nvs_close(h);
 }
 
+void nvs_txt_ler(const char *k, char *o, size_t max)
+{
+    nvs_handle_t h;
+    o[0] = 0;
+    if (nvs_open("radio", NVS_READONLY, &h) != ESP_OK) return;
+    size_t n = max;
+    if (nvs_get_str(h, k, o, &n) != ESP_OK) o[0] = 0;
+    nvs_close(h);
+}
+
+void nvs_txt_gravar(const char *k, const char *t)
+{
+    nvs_handle_t h;
+    if (nvs_open("radio", NVS_READWRITE, &h) != ESP_OK) return;
+    if (t && t[0]) nvs_set_str(h, k, t);
+    else nvs_erase_key(h, k);
+    nvs_commit(h);
+    nvs_close(h);
+}
+
+// esquece o aparelho Bluetooth guardado; na próxima vez procura o que tiver este nome
+void bt_mudar_aparelho(const char *nome)
+{
+    g_cfg.tem_bda = false;
+    cfg_guardar();
+    nvs_txt_gravar("bt_nome", nome);
+    nvs_txt_gravar("bt_atual", "");
+}
+
 static bool cfg_ler(void)   // devolve true se foi pedida a configuração
 {
     nvs_handle_t h;
@@ -61,7 +90,7 @@ void app_main(void)
     esp_err_t e = nvs_flash_init();
     if (e != ESP_OK) { nvs_flash_erase(); nvs_flash_init(); }
     bool config = cfg_ler();
-    ESP_LOGI(TAG, "versão 0.2.5, motivo do arranque %d, modo %s", esp_reset_reason(), config ? "configuração" : "rádio");
+    ESP_LOGI(TAG, "versão 0.2.6, motivo do arranque %d, modo %s", esp_reset_reason(), config ? "configuração" : "rádio");
     gpio_config_t g = {.pin_bit_mask = 1ULL << BOTAO, .mode = GPIO_MODE_INPUT, .pull_up_en = 1};
     gpio_config(&g);
 

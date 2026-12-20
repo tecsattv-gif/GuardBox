@@ -16,6 +16,12 @@ typedef struct {
 } cfg_t;
 extern cfg_t g_cfg;
 void cfg_guardar(void);
+// textos à parte na memória (não mudam o tamanho de cfg_t, que apagaria o Wi-Fi guardado)
+void nvs_txt_ler(const char *chave, char *out, size_t max);
+void nvs_txt_gravar(const char *chave, const char *txt);
+// Bluetooth: "bt_nome" = parte do nome do aparelho a procurar ("" = rádio Pioneer do caminhão),
+// "bt_atual" = nome do aparelho ligado, "bt_vistos" = nomes vistos na última procura (um por linha)
+void bt_mudar_aparelho(const char *nome);   // esquece o atual e passa a procurar este
 
 // situação da rádio = número de bipes ouvidos no caminhão quando não há música
 typedef enum { SIT_OK = 0, SIT_SEM_WIFI = 1, SIT_SEM_RADIO = 2, SIT_ERRO_SOM = 3 } rsit_t;

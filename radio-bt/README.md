@@ -12,10 +12,14 @@ Programa à parte, só para a **ESP32-WROOM-32D**. Baixa uma web rádio pelo hot
 - **Gravar:** `radio-caminhao-teste.bin` no endereço `0x0`. Apaga o programa da ponte (que se pode gravar de novo).
 - **Configurar:** Wi-Fi `GuardBox-Radio`, senha `guardbox1`, página `http://192.168.4.1`. Para voltar à configuração: botão **BOOT** durante 3 s com a placa a funcionar.
 - **Configurar pelo cabo (sem a página):** na consola a 115200, uma linha de cada vez: `rede NOME`, `senha SENHA`, `ligar`. Também `radio http://...`, `esquecer` (rádio do caminhão) e `estado`.
+- **Consola, Bluetooth:** `aparelho NOME` (esquece o atual e reinicia a procurar esse nome), `bt NÚMERO` (liga ao aparelho visto com esse número), `esquecer`.
 - **Consola, lista do app:** `codigo` + código, `atualizar` (reinicia e baixa a lista), `lista` (rádios guardadas com o número), `tocar N`, `proxima`, `anterior`, `avrcp` (pedidos do rádio do caminhão).
 - **Emparelhar:** aparece como **GuardBox Radio**; PIN `0000` se o rádio pedir.
+- **Trocar de aparelho Bluetooth pela página:** na parte **Bluetooth** aparece a que aparelho está ligada. Marcar **Esquecer este e ligar a outro**, escrever uma parte do nome do aparelho novo (ex.: `JBL`; a lista mostra os vistos na última procura) e guardar. A placa reinicia, apaga os emparelhamentos antigos, procura e liga ao aparelho com esse nome. Nome vazio = volta a procurar o rádio Pioneer. O aparelho tem de estar em modo de emparelhar. Na consola: `aparelho NOME` (ou só `aparelho` para o Pioneer).
 - **Bipes no rádio do caminhão:** 1 = sem Wi-Fi, 2 = a rádio não responde, 3 = falta memória para o formato do som.
 - **Formatos:** MP3 precisa de ~42 kB livres; AAC/AAC+ de ~75 kB. O registo série (115200) mostra a memória livre e os cortes de 5 em 5 s.
+
+**0.2.6:** escolha do aparelho Bluetooth na página de configuração (esquecer o atual e ligar a outro pelo nome) e comando `aparelho` na consola. O nome escolhido, o do aparelho ligado e os vistos ficam em chaves à parte (`bt_nome`, `bt_atual`, `bt_vistos`), por isso a atualização não apaga o Wi-Fi guardado. Compilar sem acesso ao registo de componentes: copiar `esp_audio_codec` 2.4.1 de github.com/espressif/esp-adf-libs para `components/` e compilar com `IDF_COMPONENT_MANAGER=0`.
 
 **0.2.5:** o comando `avrcp` mostrou `[30 10(3) 11 30]`: o Pioneer pergunta que avisos a placa dá (10(3)), a resposta vinha vazia e por isso nunca pedia o título. O ESP-IDF só deixava dar avisos de volume; o patch passa a permitir "faixa nova" e "estado de reprodução" e a enviá-los.
 
