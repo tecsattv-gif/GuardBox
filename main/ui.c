@@ -1501,7 +1501,7 @@ static const char *jd_nome(int a)
         case TACO_CONDUCAO: return "Condução";
         case TACO_PAUSA:    return "Pausa";
         case TACO_MARTELO:  return "Martelo";
-        case TACO_CARGA:    return "Carga / descarga";
+        case TACO_CARGA:    return "Carga";   // curto: cabe na linha com as coordenadas
         default:            return "?";
     }
 }
@@ -1575,7 +1575,7 @@ static void abrir_jornada(int idx)
                 fmt_hora(h0, sizeof h0, d.inicio + t0);
                 fmt_hora(h1, sizeof h1, d.inicio + t1);
                 fmt_dur(du, sizeof du, t1 - t0);
-                if (ativ == TACO_PAUSA && ev[i_ativ].lat != TEV_SEM_POS)   // só nas pausas
+                if ((ativ == TACO_PAUSA || ativ == TACO_CARGA) && ev[i_ativ].lat != TEV_SEM_POS)   // só pausa e carga
                     snprintf(pos, sizeof pos, "   •   %.5f, %.5f", ev[i_ativ].lat / 1e6, ev[i_ativ].lon / 1e6);
                 if (p < (int)sizeof lista - 120)
                     p += snprintf(lista + p, sizeof lista - p, "%s–%s   %s   %s%s\n", h0, h1, jd_nome(ativ), du, pos);
