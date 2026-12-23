@@ -1,0 +1,61 @@
+#include <assert.h>
+#include <setjmp.h>
+#include <stdio.h>
+#include "../../main/taco.c"
+config_t g_cfg = {.fuso = 1};
+static int64_t us = 1000000, faltam; static float vel; static jmp_buf sair;
+static int64_t utc0 = 1797840000;   // seg 21/12/2026 08:00 UTC
+static char falas[4000];
+int64_t esp_timer_get_time(void) { return us; }
+void vTaskDelay(int x) { (void)x; if (faltam-- <= 0) longjmp(sair, 1); us += 1000000; }
+void gps_get(gps_data_t *g) { memset(g, 0, sizeof *g); g->valid = true; g->speed_kmh = vel; g->last_update_us = us; g->lat = 46 + us / 1e6 * vel / 3.6 / 111320; }
+int64_t gps_utc(const gps_data_t *g) { (void)g; return utc0 + us / 1000000; }
+int64_t config_hora_local(int64_t u) { return u; }
+int ponte_tacho_atividade_ate(int m) { (void)m; return -1; }
+void audio_falar1(const char *f) { if (strlen(falas) < 3900) { strcat(falas, f); strcat(falas, ";"); } }
+static taco_info_t t;
+static void corre(int seg, float v) { vel = v; faltam = seg; if (!setjmp(sair)) tarefa(NULL); taco_info(&t); }
+static void conduz(double min) { corre((int)(min * 60), 80); }
+static void para(double min, taco_ativ_t a) { corre(15, 0); taco_definir_atividade(a); corre((int)(min * 60) - 15, 0); }
+static void novo(int fuso) { taco_encerrar_jornada(); us += 12LL * 3600 * 1000000; memset(&s, 0, sizeof s); s.magic = MAGIC; s_nhist = 0; g_cfg.fuso = fuso; falas[0] = 0; corre(60, 0); taco_iniciar_jornada(); corre(1, 0); }
+static bool perto(int32_t a, int32_t b) { if (abs(a - b) <= 60) return true; printf("  tenho %d, esperava %d\n", a, b); return false; }
+#define OK(c) do { if (!(c)) { printf("FALHOU linha %d: %s\n", __LINE__, #c); return 1; } } while (0)
+int main(void)
+{
+    s_mx = 1;
+    // Europa: 4h30, 45 min, 15 + 30
+    novo(1); conduz(280); OK(t.infr_cont == 1 && !t.brasil && t.lim_cont == 16200);
+    para(31, TACO_PAUSA); OK(t.cond_cont > 0 && !t.pausa_feita);
+    corre(15 * 60, 0); OK(t.cond_cont == 0 && t.pausa_feita);
+    conduz(60); para(16, TACO_PAUSA); conduz(60); OK(t.split15); para(31, TACO_PAUSA); OK(t.cond_cont == 0);
+    novo(1); conduz(200); OK(t.lim_dia == H(10) && t.red_disp == 3 && perto(t.amp_fim15 - t.inicio, H(15)));
+    // Brasil: 5h30 e 30 min
+    novo(3); conduz(300); OK(t.brasil && t.infr_cont == 0 && perto(t.falta_pausa, 30 * 60));
+    conduz(20); OK(strstr(falas, "pausa_em_15") && t.infr_cont == 0);
+    conduz(12); OK(t.infr_cont == 1);
+    para(20, TACO_PAUSA); OK(!t.pausa_feita && perto(t.pz_falta, 600) && perto(t.pz_alvo, 1800));
+    corre(11 * 60, 0); OK(t.pausa_feita && t.cond_cont == 0);
+    // Brasil: pausa dividida 10 + 10 + 10; martelo não conta como pausa
+    novo(3); conduz(60); para(10, TACO_PAUSA); conduz(60); para(20, TACO_MARTELO); OK(perto(t.pz_falta, 1200));
+    conduz(60); para(10, TACO_PAUSA); conduz(30); OK(perto(t.pz_falta, 600) && t.cond_cont > 0);
+    para(8, TACO_PAUSA); OK(!t.pausa_feita && perto(t.pz_alvo, 600)); corre(180, 0); OK(t.pausa_feita && t.cond_cont == 0);
+    conduz(5); OK(perto(t.pz_falta, 1800));
+    // Brasil: pausa antes de conduzir não adianta a seguinte
+    novo(3); para(20, TACO_PAUSA); conduz(30); OK(perto(t.pz_falta, 1800));
+    // Brasil: jornada 10 h com carga; amplitude 13 h; sem reduzidos nem extensões
+    novo(3); conduz(300); para(31, TACO_PAUSA); para(1, TACO_PAUSA); taco_definir_atividade(TACO_CARGA); corre(290 * 60, 0);
+    OK(t.infr_dia == 0 && perto(t.usado_dia, 590 * 60) && perto(t.pode_conduzir, 600));
+    corre(12 * 60, 0); OK(t.infr_dia == 1 && t.pode_conduzir == 0);
+    OK(t.red_disp == 0 && t.ext_disp == 0 && perto(t.semana_trab, t.usado_dia));
+    corre(140 * 60, 0); OK(strstr(falas, "fim_jornada"));
+    taco_encerrar_jornada(); taco_info(&t); OK(s.ext_usadas == 0 && s.red_usados == 0);
+    // descanso: reabrir conta o tempo fechado na pausa
+    novo(3); conduz(60); para(5, TACO_PAUSA); taco_encerrar_jornada(); corre(26 * 60, 0); taco_reabrir_jornada(); corre(2, 0); OK(t.cond_cont == 0);
+    // troca a meio: não inventa infrações nem perde a condução
+    novo(3); conduz(300); taco_mudar_fuso(1); conduz(5); OK(!t.brasil && t.infr_cont == 0 && t.cond_cont > 300 * 60 && t.falta_pausa < 0);
+    taco_mudar_fuso(3); conduz(28); OK(t.infr_cont == 1);
+    novo(1); conduz(60); para(20, TACO_PAUSA); taco_mudar_fuso(3); taco_info(&t); OK(perto(t.pz_falta, 600));
+    taco_mudar_fuso(1); corre(26 * 60, 0); OK(t.cond_cont == 0);
+    puts("tudo certo");
+    return 0;
+}

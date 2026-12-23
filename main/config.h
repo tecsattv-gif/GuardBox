@@ -18,6 +18,10 @@ typedef struct {
 
 enum { AVISO_VOZ = 0, AVISO_BIPE = 1, AVISO_MUDO = 2 };
 
+// Escolher Brasil muda também as regras de condução e descanso (Lei 13.103/2015)
+#define FUSO_BRASIL 3
+static inline bool fuso_brasil(int f) { return f == FUSO_BRASIL; }
+
 extern config_t g_cfg;
 
 // hora local a partir da hora UTC (segundos desde 1970), com o fuso e o horário de verão

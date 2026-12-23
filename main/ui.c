@@ -97,7 +97,7 @@ static bool s_pz_ativo, s_pz_feita;
 static int32_t s_pz_seg, s_pz_alvo = 45 * 60;
 static lv_obj_t *s_pz_tit, *s_pz_sub;
 // descanso diário no velocímetro (jornada fechada e parado): arco até 11 h, corte nas 9 h
-static bool s_ds_ativo, s_ds_red;
+static bool s_ds_ativo, s_ds_red, s_ds_br;
 static int32_t s_ds_seg;
 static int64_t s_ds_fim;
 // carga / descarga e martelo no velocímetro: tempo em h:mm, o arco dá uma volta por hora
@@ -284,7 +284,7 @@ static void atualizar_painel(lv_timer_t *t)
         }
         lv_obj_t *cortes[] = { s_ds_c9, s_ds_l9, s_ds_l11 };
         for (int i = 0; i < 3; i++) {
-            if (modo == 2) lv_obj_clear_flag(cortes[i], LV_OBJ_FLAG_HIDDEN);
+            if (modo == 2 && (i == 2 || !fuso_brasil(g_cfg.fuso))) lv_obj_clear_flag(cortes[i], LV_OBJ_FLAG_HIDDEN);
             else lv_obj_add_flag(cortes[i], LV_OBJ_FLAG_HIDDEN);
         }
         lv_label_set_text(s_pz_tit, modo == 4 ? "MARTELO" : modo == 3 ? "CARGA" : modo == 2 ? "DESCANSO" : "PAUSA");
@@ -304,6 +304,7 @@ static void atualizar_painel(lv_timer_t *t)
         fmt_hora(h9, sizeof h9, s_ds_fim + 9 * 3600);
         fmt_hora(h11, sizeof h11, s_ds_fim + 11 * 3600);
         if (seg >= 11 * 3600) snprintf(buf, sizeof buf, "11h feitas");
+        else if (s_ds_br) snprintf(buf, sizeof buf, "11h às %s", h11);
         else if (seg >= 9 * 3600) snprintf(buf, sizeof buf, "9h feitas • 11h %s", h11);
         else snprintf(buf, sizeof buf, "9h %s • 11h %s", h9, h11);
         lv_label_set_text(s_pz_sub, buf);
@@ -468,11 +469,33 @@ static void noite_cb(lv_event_t *e)
     config_guardar();
 }
 
+typedef void (*acao_t)(void);
+static void confirmar(const char *titulo, const char *texto, acao_t acao);
+static lv_obj_t *s_fuso_bm;
+static int s_fuso_novo;
+static void fuso_sim(void)
+{
+    taco_mudar_fuso(s_fuso_novo);
+    config_guardar();
+    lv_btnmatrix_set_btn_ctrl(s_fuso_bm, s_fuso_novo, LV_BTNMATRIX_CTRL_CHECKED);
+    s_circ_modo = -1;   // o círculo do descanso muda (o Brasil não tem o corte das 9 h)
+}
+
 static void fuso_muda(lv_event_t *e)
 {
     lv_obj_t *bm = lv_event_get_target(e);
     uint16_t id = lv_btnmatrix_get_selected_btn(bm);
-    if (id > 3) return;
+    if (id > 3 || id == g_cfg.fuso) return;
+    if (fuso_brasil(id) != fuso_brasil(g_cfg.fuso)) {
+        // muda também as regras: só depois de confirmar (até lá fica marcado o atual)
+        lv_btnmatrix_set_btn_ctrl(bm, g_cfg.fuso, LV_BTNMATRIX_CTRL_CHECKED);
+        s_fuso_bm = bm;
+        s_fuso_novo = id;
+        confirmar(fuso_brasil(id) ? "Regras do Brasil" : "Regras da Europa",
+                  fuso_brasil(id) ? "Mudar a hora e as regras para o Brasil?\n5h30 de direção, pausa de 30 min,\njornada 8 h + 2 h, descanso de 11 h."
+                                  : "Mudar a hora e as regras para a Europa?\n4h30 de condução, pausa de 45 min,\n9 h ou 10 h por dia.", fuso_sim);
+        return;
+    }
     g_cfg.fuso = id;
     config_guardar();
 }
@@ -776,7 +799,7 @@ static void criar_config(void)
     lv_obj_set_style_radius(bm, 12, LV_PART_ITEMS);
     lv_obj_set_style_border_width(bm, 0, LV_PART_ITEMS);
     lv_obj_add_event_cb(bm, fuso_muda, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_t *d4 = rotulo(c4, &gb_font_18, COR_FRACO, "Europa: horário de verão\nautomático");
+    lv_obj_t *d4 = rotulo(c4, &gb_font_18, COR_FRACO, "Brasil: muda também as\nregras de direção e\ndescanso");
     lv_obj_align(d4, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     // 5) Wi-Fi
@@ -1100,6 +1123,7 @@ static void atualizar_circulo(const taco_info_t *t)
         s_ds_seg = (int32_t)(t->agora - t->fim_anterior);
         s_ds_fim = t->fim_anterior;
         s_ds_red = t->red_disp > 0;
+        s_ds_br = t->brasil;
     }
     bool parado = t->aberta && t->parado && t->tem_hora;
     s_cg_martelo = t->atividade == TACO_MARTELO;
@@ -1108,7 +1132,7 @@ static void atualizar_circulo(const taco_info_t *t)
     s_pz_ativo = parado && t->atividade == TACO_PAUSA;
     if (s_pz_ativo) {
         s_pz_seg = t->seg_atual;
-        s_pz_alvo = t->split15 ? 30 * 60 : 45 * 60;
+        s_pz_alvo = t->pz_alvo;   // 45 min (30 na 2.ª parte); Brasil: o que falta dos 30
         s_pz_feita = t->pausa_feita;
     }
 }
@@ -1146,7 +1170,6 @@ static void criar_cartoes_painel(lv_obj_t *col)
 }
 
 // ---------------------------------------------------------------- confirmação
-typedef void (*acao_t)(void);
 static acao_t s_conf_acao;
 
 static void conf_cb(lv_event_t *e)
@@ -1184,6 +1207,7 @@ static lv_obj_t *s_tg_estado, *s_tg_tempo, *s_tg_b_ini, *s_tg_b_fim, *s_tg_b_rea
 static lv_obj_t *s_tg_pode, *s_tg_pode_sub, *s_tg_cont, *s_tg_cont_bar, *s_tg_cont_sub;
 static lv_obj_t *s_tg_dia, *s_tg_dia_bar, *s_tg_dia_sub, *s_tg_amp, *s_tg_sem, *s_tg_sem_bar, *s_tg_2sem, *s_tg_2sem_bar;
 static lv_obj_t *s_tg_infr, *s_tg_hist;
+static lv_obj_t *s_tg_cont_tit, *s_tg_dia_tit, *s_tg_sem_tit, *s_tg_nota;   // mudam com as regras
 
 static void j_iniciar(void) { taco_iniciar_jornada(); }
 static void j_encerrar(void) { taco_encerrar_jornada(); }
@@ -1553,7 +1577,7 @@ static void abrir_jornada(int idx)
             char h[8];
             fmt_hora(h, sizeof h, d.inicio + ev[i].t);
             const char *q = ev[i].tipo == TEV_INFR_VEL ? "excesso de velocidade"
-                          : ev[i].tipo == TEV_INFR_PAUSA ? "4h30 sem pausa" : "condução diária excedida";
+                          : ev[i].tipo == TEV_INFR_PAUSA ? "tempo de condução sem pausa" : "limite diário excedido";
             if (p < (int)sizeof lista - 100) p += snprintf(lista + p, sizeof lista - p, "%s   INFRAÇÃO: %s\n", h, q);
             continue;
         }
@@ -1695,6 +1719,7 @@ static void criar_taco(void)
 
     // condução contínua
     c = cartao_l(l, 110, "Condução desde a última pausa (máx. 4h30)");
+    s_tg_cont_tit = lv_obj_get_child(c, 0);
     s_tg_cont = rotulo(c, &gb_font_34, COR_TEXTO, "–");
     lv_obj_align(s_tg_cont, LV_ALIGN_BOTTOM_LEFT, 0, 0);
     s_tg_cont_bar = barra(c, COR_DESTAQUE);
@@ -1707,6 +1732,7 @@ static void criar_taco(void)
 
     // hoje
     c = cartao_l(l, 110, "Condução hoje");
+    s_tg_dia_tit = lv_obj_get_child(c, 0);
     s_tg_dia = rotulo(c, &gb_font_34, COR_TEXTO, "–");
     lv_obj_align(s_tg_dia, LV_ALIGN_BOTTOM_LEFT, 0, 0);
     s_tg_dia_bar = barra(c, COR_DESTAQUE);
@@ -1727,6 +1753,7 @@ static void criar_taco(void)
 
     // semana
     c = cartao_l(l, 130, "Semana (máx. 56 h)  •  duas semanas (máx. 90 h)");
+    s_tg_sem_tit = lv_obj_get_child(c, 0);
     s_tg_sem = rotulo(c, &gb_font_24, COR_TEXTO, "–");
     lv_obj_align(s_tg_sem, LV_ALIGN_TOP_LEFT, 0, 32);
     s_tg_sem_bar = barra(c, lv_color_hex(0x4FA3F7));
@@ -1771,10 +1798,9 @@ static void criar_taco(void)
     lv_obj_clear_flag(s_tg_hist, LV_OBJ_FLAG_SCROLLABLE);
     criar_jornada_tela();
 
-    lv_obj_t *nota = rotulo(l, &gb_font_18, COR_FRACO,
+    s_tg_nota = rotulo(l, &gb_font_18, COR_FRACO,
                             "Regulamento CE 561/2006. Pausa: 45 min ou 15 + 30 min. O tacógrafo do camião\n"
                             "é o registo oficial; o GuardBox só ajuda a acompanhar os tempos.");
-    (void)nota;
     criar_pin_tela();
 }
 
@@ -1785,9 +1811,28 @@ static void bar_val(lv_obj_t *b, int32_t v, int32_t max, lv_color_t normal)
     lv_obj_set_style_bg_color(b, v >= max ? COR_VERMELHO : (x > 900 ? COR_AMARELO : normal), LV_PART_INDICATOR);
 }
 
+// títulos que dependem das regras (Europa / Brasil)
+static void taco_textos_regras(bool brasil)
+{
+    static int ant = -1;
+    if (ant == (int)brasil) return;
+    ant = brasil;
+    lv_label_set_text(s_tg_cont_tit, brasil ? "Direção desde a última pausa (máx. 5h30)" : "Condução desde a última pausa (máx. 4h30)");
+    lv_label_set_text(s_tg_dia_tit, brasil ? "Trabalho hoje: direção + martelo + carga (8 h + 2 h extra)" : "Condução hoje");
+    lv_label_set_text(s_tg_sem_tit, brasil ? "Trabalho na semana (44 h, sem horas extra)" : "Semana (máx. 56 h)  •  duas semanas (máx. 90 h)");
+    lv_label_set_text(s_tg_nota, brasil
+        ? "Brasil: Lei 13.103/2015 e STF (ADI 5322). Faça também 1 h de refeição e 35 h de\n"
+          "descanso semanal. O tacógrafo é o registo oficial; o GuardBox só ajuda."
+        : "Regulamento CE 561/2006. Pausa: 45 min ou 15 + 30 min. O tacógrafo do camião\n"
+          "é o registo oficial; o GuardBox só ajuda a acompanhar os tempos.");
+    if (brasil) lv_obj_add_flag(s_tg_2sem_bar, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_clear_flag(s_tg_2sem_bar, LV_OBJ_FLAG_HIDDEN);
+}
+
 static void atualizar_taco_tela(const taco_info_t *t)
 {
     char b[300], x[16], y[16], z[16];
+    taco_textos_regras(t->brasil);
     lv_label_set_text(s_tg_estado, ativ_txt(t->atividade));
     lv_obj_set_style_text_color(s_tg_estado, ativ_cor(t->atividade), 0);
     if (!t->tem_hora) {
@@ -1828,7 +1873,7 @@ static void atualizar_taco_tela(const taco_info_t *t)
     lv_label_set_text(s_tg_pode, t->aberta ? x : "–");
     lv_obj_set_style_text_color(s_tg_pode, t->pode_conduzir < 1800 ? (t->pode_conduzir <= 0 ? COR_VERMELHO : COR_AMARELO) : COR_DESTAQUE, 0);
     fmt_hm(x, sizeof x, t->falta_pausa);
-    fmt_hm(y, sizeof y, t->lim_dia - t->cond_dia);
+    fmt_hm(y, sizeof y, t->lim_dia - t->usado_dia);
     fmt_hora(z, sizeof z, t->red_disp > 0 ? t->amp_fim15 : t->amp_fim13);
     snprintf(b, sizeof b, "Até à pausa: %s\nAté ao limite do dia (%dh): %s\nFim da amplitude: %s",
              x, (int)(t->lim_dia / 3600), y, t->aberta ? z : "–");
@@ -1836,16 +1881,22 @@ static void atualizar_taco_tela(const taco_info_t *t)
 
     fmt_hm(x, sizeof x, t->cond_cont);
     lv_label_set_text(s_tg_cont, x);
-    bar_val(s_tg_cont_bar, t->cond_cont, 16200, COR_DESTAQUE);
-    snprintf(b, sizeof b, "%s", t->split15 ? "1.ª parte da pausa (15 min) feita: faltam 30 min" : "Pausa: 45 min (ou 15 + 30)");
+    bar_val(s_tg_cont_bar, t->cond_cont, t->lim_cont, COR_DESTAQUE);
+    if (t->brasil && t->cond_cont > 0 && t->pz_falta < 30 * 60)
+        snprintf(b, sizeof b, "Pausa: %d min feitos, faltam %d min", (int)((30 * 60 - t->pz_falta) / 60), (int)((t->pz_falta + 59) / 60));
+    else if (t->brasil) snprintf(b, sizeof b, "Pausa: 30 min (pode dividir)");
+    else snprintf(b, sizeof b, "%s", t->split15 ? "1.ª parte da pausa (15 min) feita: faltam 30 min" : "Pausa: 45 min (ou 15 + 30)");
     lv_label_set_text(s_tg_cont_sub, b);
 
-    fmt_hm(x, sizeof x, t->cond_dia);
+    fmt_hm(x, sizeof x, t->usado_dia);
     lv_label_set_text(s_tg_dia, x);
-    bar_val(s_tg_dia_bar, t->cond_dia, t->lim_dia, COR_DESTAQUE);
+    bar_val(s_tg_dia_bar, t->usado_dia, t->lim_dia, COR_DESTAQUE);
     fmt_hm(y, sizeof y, t->trab_dia);
     fmt_hm(z, sizeof z, t->pausa_dia);
-    snprintf(b, sizeof b, "martelo %s  •  pausas %s  •  10 h extra: %d", y, z, t->ext_disp);
+    if (t->brasil) {
+        fmt_hm(x, sizeof x, t->cond_dia);
+        snprintf(b, sizeof b, "direção %s  •  martelo/carga %s  •  pausas %s", x, y, z);
+    } else snprintf(b, sizeof b, "martelo %s  •  pausas %s  •  10 h extra: %d", y, z, t->ext_disp);
     lv_label_set_text(s_tg_dia_sub, b);
 
     if (t->aberta) {
@@ -1854,23 +1905,26 @@ static void atualizar_taco_tela(const taco_info_t *t)
         fmt_hora(a13, sizeof a13, t->amp_fim13);
         fmt_hora(a15, sizeof a15, t->amp_fim15);
         fmt_hm(x, sizeof x, (int32_t)(t->agora - t->inicio));
-        snprintf(b, sizeof b, "Início %s  •  %s de jornada  •  13 h às %s  •  15 h às %s (reduzidos: %d)",
+        if (t->brasil) snprintf(b, sizeof b, "Início %s  •  %s de jornada  •  parar até às %s para ter 11 h de descanso", i, x, a13);
+        else snprintf(b, sizeof b, "Início %s  •  %s de jornada  •  13 h às %s  •  15 h às %s (reduzidos: %d)",
                  i, x, a13, a15, t->red_disp);
     } else {
-        snprintf(b, sizeof b, "Jornada fechada  •  descansos reduzidos disponíveis: %d", t->red_disp);
+        if (t->brasil) snprintf(b, sizeof b, "Jornada fechada  •  descanso: 11 h seguidas");
+        else snprintf(b, sizeof b, "Jornada fechada  •  descansos reduzidos disponíveis: %d", t->red_disp);
     }
     lv_label_set_text(s_tg_amp, b);
 
-    fmt_hm(x, sizeof x, t->semana_cond);
+    fmt_hm(x, sizeof x, t->brasil ? t->semana_trab : t->semana_cond);
     snprintf(b, sizeof b, "Semana: %s", x);
     lv_label_set_text(s_tg_sem, b);
-    bar_val(s_tg_sem_bar, t->semana_cond, 56 * 3600, lv_color_hex(0x4FA3F7));
-    fmt_hm(x, sizeof x, t->duas_semanas_cond);
-    snprintf(b, sizeof b, "Duas semanas: %s", x);
+    bar_val(s_tg_sem_bar, t->brasil ? t->semana_trab : t->semana_cond, (t->brasil ? 44 : 56) * 3600, lv_color_hex(0x4FA3F7));
+    fmt_hm(x, sizeof x, t->brasil ? t->semana_cond : t->duas_semanas_cond);
+    snprintf(b, sizeof b, t->brasil ? "Só direção: %s" : "Duas semanas: %s", x);
     lv_label_set_text(s_tg_2sem, b);
     bar_val(s_tg_2sem_bar, t->duas_semanas_cond, 90 * 3600, lv_color_hex(0x4FA3F7));
 
-    snprintf(b, sizeof b, "Velocidade: %d  •  Sem pausa: %d  •  Condução diária: %d", t->infr_vel, t->infr_cont, t->infr_dia);
+    snprintf(b, sizeof b, "Velocidade: %d  •  Sem pausa: %d  •  %s: %d", t->infr_vel, t->infr_cont,
+             t->brasil ? "Mais de 10 h" : "Condução diária", t->infr_dia);
     lv_label_set_text(s_tg_infr, b);
     lv_obj_set_style_text_color(s_tg_infr, (t->infr_vel + t->infr_cont + t->infr_dia) ? COR_VERMELHO : COR_TEXTO, 0);
 

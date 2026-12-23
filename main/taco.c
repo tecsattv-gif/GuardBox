@@ -6,6 +6,11 @@
 // - limite diário 9 h (10 h duas vezes por semana);
 // - amplitude 13 h (15 h com descanso reduzido, três vezes entre descansos semanais);
 // - 56 h por semana e 90 h em duas semanas.
+// Com o fuso Brasil valem as da Lei 13.103/2015 (com a decisão do STF na ADI 5322):
+// - 5h30 de condução contínua; pausa de 30 min, que se pode dividir. A contagem só
+//   recomeça com os 30 min completos (mais apertado do que a lei, nunca menos);
+// - jornada de 8 h + 2 h extra: conta condução, martelo e carga (a espera também);
+// - 11 h de descanso seguidas em cada 24 h: amplitude 13 h, sem reduzidos.
 // Tudo fica na NVS; se a placa desligar (ignição), o tempo desligado conta
 // como a atividade em que estava (condução passa a pausa).
 #include "taco.h"
@@ -47,7 +52,8 @@ typedef struct {
     int32_t cond_dia, trab_dia, pausa_dia, cond_cont;
     int32_t semana;
     float km_dia;
-    int16_t infr_vel, infr_cont, infr_dia, _r2;
+    int16_t infr_vel, infr_cont, infr_dia;
+    int16_t pz_br;   // Brasil: segundos de pausa já feitos dos 30 min (era reserva, sempre 0)
 } estado_t;
 
 static estado_t s;
@@ -323,8 +329,21 @@ static void verificar_semana(int64_t agora)
     }
 }
 
+#define PAUSA_BR MINUTOS(30)
+static bool br(void) { return fuso_brasil(g_cfg.fuso); }
+static int32_t lim_cont(void) { return br() ? H(5.5) : H(4.5); }
+static int32_t usado_dia(void) { return br() ? s.cond_dia + s.trab_dia : s.cond_dia; }
+
+static void somar_pz_br(int64_t seg)
+{
+    if (seg <= 0) return;
+    int64_t t = s.pz_br + seg;
+    s.pz_br = (int16_t)(t > PAUSA_BR ? PAUSA_BR : t);
+}
+
 static void pausa_valida(void)
 {
+    s.pz_br = 0;
     s.cond_cont = 0;
     s.split15 = 0;
     s.avisos &= ~(AV_PAUSA15 | AV_PAUSA);
@@ -339,7 +358,7 @@ static void fim_segmento(int64_t agora)
     }
     // sem condução desde a última pausa válida não há 1.ª parte: senão uma pausa antes de
     // começar a conduzir fazia valer 30 min em vez de 45 mais tarde
-    if (s.cond_cont == 0) s.split15 = 0;
+    if (s.cond_cont == 0) { s.split15 = 0; s.pz_br = 0; }
     s.avisos &= ~AV_PZ_FEITA;
 }
 
@@ -355,6 +374,7 @@ static void mudar(taco_ativ_t a, int64_t agora)
 
 static int32_t lim_dia(void)
 {
+    if (br()) return H(10);   // 8 h + 2 h extra
     return (s.ext_usadas < 2 || s.cond_dia > H(9)) ? H(10) : H(9);
 }
 
@@ -374,8 +394,9 @@ static void contar(int64_t dt, int64_t agora, float v_kmh)
         case TACO_PAUSA: {
             s.pausa_dia += dt;
             int32_t seg = (int32_t)(agora - s.inicio_ativ);
-            if (!(s.avisos & AV_PZ_FEITA) && s.cond_cont > 0 &&
-                (seg >= MINUTOS(45) || (s.split15 && seg >= MINUTOS(30)))) {
+            if ((s.avisos & AV_PZ_FEITA) || s.cond_cont == 0) break;
+            if (br()) somar_pz_br(dt);
+            if (br() ? s.pz_br >= PAUSA_BR : (seg >= MINUTOS(45) || (s.split15 && seg >= MINUTOS(30)))) {
                 pausa_valida();
                 s.avisos |= AV_PZ_FEITA;
                 audio_falar1("pausa_completa");
@@ -390,24 +411,26 @@ static void avisos(int64_t agora)
 {
     if (!s.aberta) return;
     if (s.atividade == TACO_CONDUCAO) {
-        if (s.cond_cont >= H(4.25) && !(s.avisos & AV_PAUSA15)) {
+        if (s.cond_cont >= lim_cont() - MINUTOS(15) && !(s.avisos & AV_PAUSA15)) {
             s.avisos |= AV_PAUSA15;
             audio_falar1("pausa_em_15_minutos");
         }
-        if (s.cond_cont >= H(4.5) && !(s.avisos & AV_PAUSA)) {
+        if (s.cond_cont >= lim_cont() && !(s.avisos & AV_PAUSA)) {
             s.avisos |= AV_PAUSA;
             s.infr_cont++;
             ev_add(TEV_INFR_PAUSA, agora);
             audio_falar1("pausa_agora");
         }
-        if (s.cond_dia >= lim_dia() && !(s.avisos & AV_DIA)) {
-            s.avisos |= AV_DIA;
-            s.infr_dia++;
-            ev_add(TEV_INFR_DIA, agora);
-            audio_falar1("conducao_excedida");
-        }
     }
-    int64_t fim = s.inicio + (s.red_usados < 3 ? H(15) : H(13));
+    // Europa: só a conduzir; Brasil: o trabalho parado também gasta a jornada
+    if ((s.atividade == TACO_CONDUCAO || (br() && s.atividade != TACO_PAUSA)) &&
+        usado_dia() >= lim_dia() && !(s.avisos & AV_DIA)) {
+        s.avisos |= AV_DIA;
+        s.infr_dia++;
+        ev_add(TEV_INFR_DIA, agora);
+        audio_falar1("conducao_excedida");
+    }
+    int64_t fim = s.inicio + (!br() && s.red_usados < 3 ? H(15) : H(13));
     if (agora >= fim - MINUTOS(30) && agora < fim && !(s.avisos & AV_AMP)) {
         s.avisos |= AV_AMP;
         audio_falar1("fim_jornada_30_minutos");
@@ -512,11 +535,11 @@ void taco_iniciar(void)
     xTaskCreate(tarefa, "taco", 4096, NULL, 4, NULL);
 }
 
-static int32_t soma_cond(int64_t desde)
+static int32_t soma_cond(int64_t desde, bool trab)
 {
     int32_t t = 0;
     for (int i = 0; i < s_nhist; i++)
-        if (s_hist[i].inicio >= desde) t += s_hist[i].cond;
+        if (s_hist[i].inicio >= desde) t += s_hist[i].cond + (trab ? s_hist[i].trab : 0);
     return t;
 }
 
@@ -535,20 +558,29 @@ void taco_info(taco_info_t *o)
     o->pausa_dia = s.pausa_dia;
     o->cond_cont = s.cond_cont;
     o->seg_atual = s.aberta ? (int32_t)(s.ultimo_t - s.inicio_ativ) : (s.fim_anterior ? (int32_t)(s.ultimo_t - s.fim_anterior) : 0);
-    o->split15 = s.split15 && s.cond_cont > 0;
+    o->brasil = br();
+    o->split15 = !br() && s.split15 && s.cond_cont > 0;
+    o->lim_cont = lim_cont();
+    o->usado_dia = usado_dia();
     o->pausa_feita = s.aberta && s.atividade == TACO_PAUSA &&
-                     ((s.avisos & AV_PZ_FEITA) || o->seg_atual >= MINUTOS(45));
+                     ((s.avisos & AV_PZ_FEITA) || o->seg_atual >= (br() ? PAUSA_BR : MINUTOS(45)));
+    if (br()) {
+        o->pz_falta = PAUSA_BR - (s.cond_cont > 0 ? s.pz_br : 0);
+        o->pz_alvo = s.cond_cont > 0 && !o->pausa_feita ? o->seg_atual + o->pz_falta : PAUSA_BR;
+    } else {
+        o->pz_alvo = o->pz_falta = o->split15 ? MINUTOS(30) : MINUTOS(45);
+    }
     o->km_dia = s.km_dia;
-    o->ext_disp = 2 - s.ext_usadas;
+    o->ext_disp = br() ? 0 : 2 - s.ext_usadas;
     if (o->ext_disp < 0) o->ext_disp = 0;
-    o->red_disp = 3 - s.red_usados;
+    o->red_disp = br() ? 0 : 3 - s.red_usados;
     if (o->red_disp < 0) o->red_disp = 0;
-    o->lim_dia = (o->ext_disp > 0 || s.cond_dia > H(9)) ? H(10) : H(9);
+    o->lim_dia = lim_dia();
     o->amp_fim13 = s.inicio + H(13);
     o->amp_fim15 = s.inicio + H(15);
-    o->falta_pausa = H(4.5) - s.cond_cont;
+    o->falta_pausa = lim_cont() - s.cond_cont;
     int64_t amp_fim = o->red_disp > 0 ? o->amp_fim15 : o->amp_fim13;
-    int32_t p = o->lim_dia - s.cond_dia;
+    int32_t p = o->lim_dia - o->usado_dia;
     if (o->falta_pausa < p) p = o->falta_pausa;
     if (s.aberta && amp_fim - s.ultimo_t < p) p = (int32_t)(amp_fim - s.ultimo_t);
     o->pode_conduzir = p < 0 ? 0 : p;
@@ -556,8 +588,9 @@ void taco_info(taco_info_t *o)
     int64_t loc = config_hora_local(s.ultimo_t);
     int64_t seg_local = ((loc / 86400 + 3) / 7) * 7 - 3;   // dia (local) da segunda-feira
     int64_t seg_utc = seg_local * 86400 - (loc - s.ultimo_t);
-    o->semana_cond = soma_cond(seg_utc) + (s.aberta ? s.cond_dia : 0);
-    o->duas_semanas_cond = soma_cond(seg_utc - 7 * 86400) + (s.aberta ? s.cond_dia : 0);
+    o->semana_cond = soma_cond(seg_utc, false) + (s.aberta ? s.cond_dia : 0);
+    o->semana_trab = soma_cond(seg_utc, true) + (s.aberta ? s.cond_dia + s.trab_dia : 0);
+    o->duas_semanas_cond = soma_cond(seg_utc - 7 * 86400, false) + (s.aberta ? s.cond_dia : 0);
     o->infr_vel = s.infr_vel;
     o->infr_cont = s.infr_cont;
     o->infr_dia = s.infr_dia;
@@ -575,8 +608,9 @@ void taco_iniciar_jornada(void)
         int64_t agora = s.ultimo_t;
         verificar_semana(agora);
         // descanso diário (9 h ou mais) desde a última jornada: as 4h30 recomeçam
-        if (s.fim_anterior == 0 || agora - s.fim_anterior >= H(9)) {
+        if (s.fim_anterior == 0 || agora - s.fim_anterior >= (br() ? PAUSA_BR : H(9))) {
             s.cond_cont = 0;
+            s.pz_br = 0;
             s.split15 = 0;
         }
         s.aberta = 1;
@@ -613,8 +647,8 @@ void taco_encerrar_jornada(void)
         memmove(&s_hist[1], &s_hist[0], sizeof(taco_dia_t) * (MAX_HIST - 1));
         s_hist[0] = d;
         if (s_nhist < MAX_HIST) s_nhist++;
-        if (s.cond_dia > H(9)) s.ext_usadas++;
-        if (agora - s.inicio > H(13)) s.red_usados++;
+        if (!br() && s.cond_dia > H(9)) s.ext_usadas++;
+        if (!br() && agora - s.inicio > H(13)) s.red_usados++;
         s.aberta = 0;
         s.fim_anterior = agora;
         s.atividade = TACO_DESCANSO;
@@ -647,6 +681,7 @@ void taco_reabrir_jornada(void)
         s.atividade = TACO_PAUSA;
         s.inicio_ativ = d.fim;
         s.fim_anterior = 0;
+        if (s.cond_cont > 0) somar_pz_br(agora - d.fim);
         ev_add(TACO_PAUSA, d.fim);
         s.avisos &= ~AV_PZ_FEITA;
         guardar();
@@ -674,13 +709,39 @@ void taco_definir_atividade(taco_ativ_t a)
             s.atividade = a;
             s.inicio_ativ = s_parado_desde;
             ev_add(a, s_parado_desde);
-            if (a == TACO_PAUSA) s.pausa_dia += ja;
-            else s.trab_dia += ja;
+            if (a == TACO_PAUSA) {
+                s.pausa_dia += ja;
+                if (s.cond_cont > 0) somar_pz_br(ja);
+            } else s.trab_dia += ja;
         } else {
             mudar(a, s.ultimo_t);
         }
         s_falou_parado = true;
         guardar();
+    }
+    xSemaphoreGive(s_mx);
+}
+
+void taco_mudar_fuso(int fuso)
+{
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    bool antes = br();
+    g_cfg.fuso = fuso;
+    if (br() != antes) {
+        // o que já foi feito continua a contar; o que já passava do limite novo no momento
+        // da troca não vira infração (não havia essa regra enquanto se conduzia)
+        s.pz_br = 0;
+        if (br() && s.cond_cont > 0) {
+            if (s.split15) somar_pz_br(MINUTOS(15));
+            if (s.aberta && s.atividade == TACO_PAUSA && !(s.avisos & AV_PZ_FEITA) && s_tem_hora)
+                somar_pz_br(s.ultimo_t - s.inicio_ativ);
+        }
+        s.avisos &= ~(AV_PAUSA15 | AV_PAUSA | AV_DIA | AV_AMP);
+        if (s.cond_cont >= lim_cont() - MINUTOS(15)) s.avisos |= AV_PAUSA15;
+        if (s.cond_cont >= lim_cont()) s.avisos |= AV_PAUSA;
+        if (usado_dia() >= lim_dia()) s.avisos |= AV_DIA;
+        guardar();
+        ESP_LOGI(TAG, "regras: %s", br() ? "Brasil" : "Europa");
     }
     xSemaphoreGive(s_mx);
 }

@@ -1,6 +1,6 @@
 #pragma once
 // GuardBox - TacoGuard: tempos de condução e descanso (Regulamento CE 561/2006)
-// a partir do GPS. A jornada abre-se à mão; o resto é automático.
+// a partir do GPS, ou as do Brasil (Lei 13.103/2015) com o fuso Brasil. A jornada abre-se à mão; o resto é automático.
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -37,6 +37,12 @@ typedef struct {
     int64_t  parado_desde;    // UTC
     bool     pede_inicio;     // está a andar com a jornada fechada
     bool     pode_reabrir;    // a última jornada pode ser reaberta
+    bool     brasil;          // regras do Brasil (senão, as da Europa)
+    int32_t  lim_cont;        // condução contínua máxima: 4h30 ou 5h30
+    int32_t  pz_alvo;         // duração que a pausa em curso tem de ter para ficar completa
+    int32_t  pz_falta;        // pausa que ainda falta fazer (Brasil: os 30 min podem dividir-se)
+    int32_t  usado_dia;       // o que conta para lim_dia (Europa: condução; Brasil: condução + trabalho)
+    int32_t  semana_trab;     // condução + trabalho na semana
 } taco_info_t;
 
 typedef struct {
@@ -53,6 +59,7 @@ void taco_iniciar_jornada(void);
 void taco_encerrar_jornada(void);
 void taco_reabrir_jornada(void);
 void taco_definir_atividade(taco_ativ_t a);   // pausa / martelo / carga (com o camião parado)
+void taco_mudar_fuso(int fuso);         // muda g_cfg.fuso e, com ele, as regras (Europa / Brasil)
 void taco_infracao_velocidade(void);
 int  taco_historico(taco_dia_t *out, int max); // mais recente primeiro
 bool taco_apagar_jornada(int64_t inicio);      // apaga do histórico (a jornada aberta não)
