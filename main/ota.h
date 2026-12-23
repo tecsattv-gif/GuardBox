@@ -18,5 +18,6 @@ void ota_recusar(void);          // "Agora não" (volta a perguntar no próximo 
 ota_estado_t ota_estado(void);
 const char *ota_versao_nova(void);
 int ota_progresso(void);         // 0..100 durante a descarga
+int ota_tentativa(void);         // 1 = primeira; mais = a ligação caiu e continuou
 const char *ota_erro(void);
 void ota_marcar_valida(void);    // chamar quando a versão nova arrancou bem

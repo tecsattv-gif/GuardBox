@@ -867,7 +867,7 @@ static void criar_caixa_ota(void)
 static void atualizar_estados(lv_timer_t *t)
 {
     (void)t;
-    char b[96];
+    char b[160];
     // Wi-Fi
     wifi_estado_t w = wifi_estado();
     const char *ssid = wifi_ssid();
@@ -916,7 +916,9 @@ static void atualizar_estados(lv_timer_t *t)
             }
         }
     } else if (o == OTA_A_DESCARREGAR) {
-        snprintf(b, sizeof b, "A instalar a versão %s…\nNão desligue o GuardBox", ota_versao_nova());
+        int nt = ota_tentativa();
+        if (nt > 1) snprintf(b, sizeof b, "A instalar a versão %s…  %d%%\nNão desligue o GuardBox\nA ligação caiu: a continuar (%d.ª vez)", ota_versao_nova(), ota_progresso(), nt);
+        else snprintf(b, sizeof b, "A instalar a versão %s…  %d%%\nNão desligue o GuardBox", ota_versao_nova(), ota_progresso());
         lv_label_set_text(s_ota_txt, b);
         lv_obj_add_flag(s_ota_sim, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_ota_nao, LV_OBJ_FLAG_HIDDEN);

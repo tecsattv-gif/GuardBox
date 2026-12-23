@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "wifi.h"
@@ -30,7 +31,14 @@ static volatile bool s_pedido_verificar = false;
 static volatile bool s_aceite = false;
 static volatile int s_prog = 0;
 static char s_tag[32] = "";
-static char s_erro[64] = "";
+static char s_erro[96] = "";
+// 0.8.25: descarga que continua de onde parou
+#define MAX_SEM_AVANCO 8          // tentativas seguidas sem avançar 32 KB antes de desistir
+#define PARADA_US (45 * 1000000LL)   // sem dados durante este tempo: refaz a ligação
+#define MIN_RETOMA 4096
+static size_t s_lido = 0;         // já gravado na outra área de programa...
+static char s_lido_tag[32] = "";  // ...desta versão
+static volatile int s_tentativa = 0;
 
 static void versao_num(const char *v, int out[3])
 {
@@ -50,26 +58,26 @@ static bool mais_nova(const char *a, const char *b)   // a > b ?
     return false;
 }
 
-static bool ler_ultima_versao(char *tag, size_t n)
+static int ler_ultima_versao(char *tag, size_t n)   // código HTTP; 200 = tag preenchida
 {
     // pelo Wi-Fi próprio ou pelo da ponte (net_http escolhe)
     char *buf = NULL;
     int st = net_http("GET", URL_ULTIMA, NULL, &buf, NULL, 64 * 1024);
-    bool ok = false;
     if (st == 200 && buf) {
         cJSON *j = cJSON_Parse(buf);
         cJSON *t = j ? cJSON_GetObjectItem(j, "tag_name") : NULL;
         if (cJSON_IsString(t)) {
             strncpy(tag, t->valuestring, n - 1);
             tag[n - 1] = 0;
-            ok = true;
+        } else {
+            st = -1;
         }
         cJSON_Delete(j);
     } else {
         ESP_LOGW(TAG, "GitHub respondeu %d", st);
     }
     free(buf);
-    return ok;
+    return st;
 }
 
 // ---- descarga pela ponte: os pedaços vão direto para a outra área de programa
@@ -117,8 +125,15 @@ static void verificar(void)
 {
     s_estado = OTA_A_VERIFICAR;
     char tag[32];
-    if (!ler_ultima_versao(tag, sizeof tag)) {
-        snprintf(s_erro, sizeof s_erro, "Sem resposta do GitHub");
+    int st = -1;
+    for (int i = 0; i < 3 && st != 200 && st != 403 && st != 429; i++) {
+        if (i) vTaskDelay(pdMS_TO_TICKS(5000));
+        st = ler_ultima_versao(tag, sizeof tag);
+    }
+    if (st != 200) {
+        if (st == 403 || st == 429) snprintf(s_erro, sizeof s_erro, "GitHub ocupado: tente daqui a 1 hora");
+        else if (st > 0) snprintf(s_erro, sizeof s_erro, "O GitHub respondeu com erro %d", st);
+        else snprintf(s_erro, sizeof s_erro, "Sem internet: veja o hotspot do telefone");
         s_estado = OTA_ERRO;
         return;
     }
@@ -132,45 +147,99 @@ static void verificar(void)
     }
 }
 
-static void instalar(void)
+// Uma tentativa pelo Wi-Fi da placa, a continuar de s_lido.
+static esp_err_t descarregar(const char *url)
 {
-    char url[160];
-    snprintf(url, sizeof url, URL_BIN, s_tag);
-    ESP_LOGI(TAG, "a descarregar %s", url);
-    s_estado = OTA_A_DESCARREGAR;
-    s_prog = 0;
-    esp_err_t e;
-    if (!wifi_proprio_ligado()) {
-        e = instalar_pela_ponte(url);
-        if (e != ESP_OK) goto falhou;
-        goto instalado;
-    }
-
+    if (s_lido < MIN_RETOMA) s_lido = 0;
     esp_http_client_config_t http = {
         .url = url,
         .crt_bundle_attach = esp_crt_bundle_attach,
-        .timeout_ms = 30000,
+        .timeout_ms = 15000,
         .buffer_size = 4096,
         .buffer_size_tx = 2048,      // o GitHub redireciona para um endereço comprido
         .keep_alive_enable = true,
         .max_redirection_count = 5,
     };
-    esp_https_ota_config_t cfg = {.http_config = &http};
+    esp_https_ota_config_t cfg = {
+        .http_config = &http,
+        .ota_resumption = s_lido > 0,
+        .ota_image_bytes_written = s_lido,
+    };
     esp_https_ota_handle_t h = NULL;
-    e = esp_https_ota_begin(&cfg, &h);
-    if (e != ESP_OK) goto falhou;
-    int total = esp_https_ota_get_image_size(h);
+    esp_err_t e = esp_https_ota_begin(&cfg, &h);
+    if (e != ESP_OK) return e;
+    // 206 = o servidor continua do meio; senão a biblioteca recomeçou do princípio
+    if (esp_https_ota_get_status_code(h) != 206) s_lido = 0;
+    int resto = esp_https_ota_get_image_size(h);
+    size_t total = resto > 0 ? s_lido + resto : 0;
+    int64_t mexeu = esp_timer_get_time();
     while ((e = esp_https_ota_perform(h)) == ESP_ERR_HTTPS_OTA_IN_PROGRESS) {
-        int lido = esp_https_ota_get_image_len_read(h);
-        if (total > 0) s_prog = lido * 100 / total;
+        int n = esp_https_ota_get_image_len_read(h);
+        if (n > 0 && (size_t)n != s_lido) {
+            s_lido = n;
+            mexeu = esp_timer_get_time();
+        } else if (esp_timer_get_time() - mexeu > PARADA_US) {
+            e = ESP_ERR_TIMEOUT;     // ligado, mas não chega nada
+            break;
+        }
+        if (total > 0) s_prog = (int)((uint64_t)s_lido * 100 / total);
     }
-    if (e != ESP_OK || !esp_https_ota_is_complete_data_received(h)) {
+    if (e == ESP_OK && !esp_https_ota_is_complete_data_received(h)) e = ESP_FAIL;
+    if (e != ESP_OK) {
         esp_https_ota_abort(h);
-        goto falhou;
+        return e;
     }
-    e = esp_https_ota_finish(h);
-    if (e != ESP_OK) goto falhou;
-instalado:
+    e = esp_https_ota_finish(h);     // confirma a imagem inteira (SHA-256) antes de a usar
+    s_lido = 0;                      // instalada, ou estragada: da próxima começa do princípio
+    return e;
+}
+
+static void instalar(void)
+{
+    char url[160];
+    snprintf(url, sizeof url, URL_BIN, s_tag);
+    ESP_LOGI(TAG, "a descarregar %s", url);
+    if (strcmp(s_lido_tag, s_tag)) {
+        s_lido = 0;
+        strcpy(s_lido_tag, s_tag);
+    }
+    s_tentativa = 1;
+    if (!s_lido) s_prog = 0;
+    s_estado = OTA_A_DESCARREGAR;
+    esp_err_t e = ESP_FAIL;
+    int sem_avanco = 0, estragadas = 0;
+    size_t melhor = s_lido;          // até onde já se chegou
+    while (true) {
+        if (wifi_proprio_ligado()) {
+            e = descarregar(url);
+        } else if (wifi_estado() == WIFI_LIGADO) {
+            s_lido = 0;              // a ponte não sabe continuar do meio
+            e = instalar_pela_ponte(url);
+        } else {
+            e = ESP_ERR_TIMEOUT;     // o Wi-Fi caiu: espera que volte
+        }
+        if (e == ESP_OK) break;
+        ESP_LOGW(TAG, "tentativa %d: %s aos %u bytes", s_tentativa, esp_err_to_name(e), (unsigned)s_lido);
+        if (e == ESP_ERR_OTA_VALIDATE_FAILED) {
+            if (++estragadas >= 2) break;
+            melhor = 0;
+        }
+        if (s_lido >= melhor + 32 * 1024) {
+            melhor = s_lido;
+            sem_avanco = 0;
+        } else sem_avanco++;
+        if (sem_avanco >= MAX_SEM_AVANCO) break;
+        s_tentativa++;
+        vTaskDelay(pdMS_TO_TICKS(3000));
+        for (int i = 0; i < 20 && wifi_estado() != WIFI_LIGADO; i++) vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+    if (e != ESP_OK) {
+        ESP_LOGE(TAG, "atualizacao falhou: %s", esp_err_to_name(e));
+        if (s_lido) snprintf(s_erro, sizeof s_erro, "Parou em %d%%. Toque em Procurar para continuar", s_prog);
+        else snprintf(s_erro, sizeof s_erro, "Falhou: %s", esp_err_to_name(e));
+        s_estado = OTA_ERRO;
+        return;
+    }
     s_prog = 100;
     // 0.8.3: a ponte já não é mandada atualizar aqui (ao reiniciar, a placa
     // fazia logo pedidos à internet e a ponte ficava sem memória). A versão
@@ -178,11 +247,6 @@ instalado:
     ESP_LOGI(TAG, "atualizacao instalada (%s) - a reiniciar", s_tag);
     vTaskDelay(pdMS_TO_TICKS(1500));
     esp_restart();
-    return;
-falhou:
-    ESP_LOGE(TAG, "atualizacao falhou: %s", esp_err_to_name(e));
-    snprintf(s_erro, sizeof s_erro, "Falhou: %s", esp_err_to_name(e));
-    s_estado = OTA_ERRO;
 }
 
 static void ota_task(void *arg)
@@ -232,6 +296,7 @@ void ota_recusar(void)
 ota_estado_t ota_estado(void) { return s_estado; }
 const char *ota_versao_nova(void) { return s_tag; }
 int ota_progresso(void) { return s_prog; }
+int ota_tentativa(void) { return s_tentativa; }
 const char *ota_erro(void) { return s_erro; }
 
 void ota_marcar_valida(void)
