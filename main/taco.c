@@ -26,6 +26,7 @@
 #include "gps.h"
 #include "mov.h"
 #include "ponte.h"
+#include "tacopos.h"
 
 static const char *TAG = "taco";
 
@@ -33,7 +34,6 @@ static const char *TAG = "taco";
 #define MINUTOS(x) ((int32_t)((x) * 60))
 #define MAX_HIST 28
 #define MAGIC 0x54414331u   // "TAC1"
-#define MAX_EV 160
 // registo de cada jornada: um setor de 4 KB por jornada na partição "storage",
 // gravado diretamente (sem sistema de ficheiros: não há formatação no arranque)
 #define SETOR 4096
@@ -85,8 +85,14 @@ static void guardar(void)
     if (nvs_open("taco", NVS_READWRITE, &h) != ESP_OK) return;
     nvs_set_blob(h, "estado", &s, sizeof s);
     nvs_set_blob(h, "hist", s_hist, sizeof(taco_dia_t) * s_nhist);
-    if (s_nev > 0) nvs_set_blob(h, "ev", s_ev, sizeof(taco_evento_t) * s_nev);
+    static ev_grav_t g[MAX_EV];
+    static pos_bloco_t pb;
+    ev_para_grav(s_ev, s_nev, g);
+    size_t tp = pos_juntar(&pb, s.inicio, s_ev, s_nev);
+    if (s_nev > 0) nvs_set_blob(h, "ev", g, sizeof(ev_grav_t) * s_nev);
     else nvs_erase_key(h, "ev");
+    if (tp > 0) nvs_set_blob(h, "evpos", &pb, tp);   // 0.8.23: onde parou
+    else nvs_erase_key(h, "evpos");
     nvs_commit(h);
     nvs_close(h);
 }
@@ -102,8 +108,13 @@ static void carregar(void)
     if (nvs_get_blob(h, "estado", &t, &n) == ESP_OK && n == sizeof t && t.magic == MAGIC) s = t;
     n = sizeof s_hist;
     if (nvs_get_blob(h, "hist", s_hist, &n) == ESP_OK) s_nhist = n / sizeof(taco_dia_t);
-    n = sizeof s_ev;
-    if (nvs_get_blob(h, "ev", s_ev, &n) == ESP_OK) s_nev = n / sizeof(taco_evento_t);
+    static ev_grav_t g[MAX_EV];
+    static pos_bloco_t pb;
+    n = sizeof g;
+    if (nvs_get_blob(h, "ev", g, &n) == ESP_OK) s_nev = n / sizeof(ev_grav_t);
+    ev_de_grav(g, s_nev, s_ev);
+    n = sizeof pb;
+    if (nvs_get_blob(h, "evpos", &pb, &n) == ESP_OK) pos_repor(&pb, n, s.inicio, s_ev, s_nev);
     nvs_close(h);
     ESP_LOGI(TAG, "jornada %s, %d dias no historico", s.aberta ? "aberta" : "fechada", s_nhist);
 }
@@ -132,7 +143,22 @@ static void ev_add(uint8_t tipo, int64_t quando)
     if (s_nev >= MAX_EV) return;
     s_ev[s_nev].t = t;
     s_ev[s_nev].tipo = tipo;
+    s_ev[s_nev].lat = s_ev[s_nev].lon = TEV_SEM_POS;
     s_nev++;
+}
+
+// parado e com GPS: guarda onde parou (uma vez por paragem). Se não havia sinal ao
+// parar, fica com a primeira posição boa enquanto continua parado.
+static void ev_posicao(double lat, double lon)
+{
+    for (int i = s_nev - 1; i >= 0; i--) {
+        if (s_ev[i].tipo >= 10) continue;
+        if (s_ev[i].tipo != TACO_CONDUCAO && s_ev[i].lat == TEV_SEM_POS) {
+            s_ev[i].lat = (int32_t)lround(lat * 1e6);
+            s_ev[i].lon = (int32_t)lround(lon * 1e6);
+        }
+        return;
+    }
 }
 
 static int ev_slots(void)
@@ -170,13 +196,19 @@ static void ev_gravar_de(int64_t inicio, const taco_evento_t *ev, int nev)
         }
     }
     if (slot < 0) return;
-    static uint8_t buf[sizeof(reg_cab_t) + sizeof(taco_evento_t) * MAX_EV];
+    static uint8_t buf[POS_NO_SETOR];
+    static pos_bloco_t pb;
+    _Static_assert(sizeof(reg_cab_t) + sizeof(ev_grav_t) * MAX_EV <= POS_NO_SETOR, "eventos no setor");
+    _Static_assert(POS_NO_SETOR + sizeof(pos_bloco_t) <= SETOR, "posicoes no setor");
+    _Static_assert(sizeof(pos_bloco_t) % 16 == 0, "bloco alinhado a 16");
     reg_cab_t c = {.magic = REG_MAGIC, .n = (uint32_t)nev, .inicio = inicio};
     memcpy(buf, &c, sizeof c);
-    memcpy(buf + sizeof c, ev, sizeof(taco_evento_t) * nev);
-    size_t tam = (sizeof c + sizeof(taco_evento_t) * nev + 15) & ~15u;
+    ev_para_grav(ev, nev, (ev_grav_t *)(buf + sizeof c));
+    size_t tam = (sizeof c + sizeof(ev_grav_t) * nev + 15) & ~15u;
+    size_t tp = (pos_juntar(&pb, inicio, ev, nev) + 15) & ~15u;
     if (esp_partition_erase_range(s_part, (size_t)slot * SETOR, SETOR) != ESP_OK ||
-        esp_partition_write(s_part, (size_t)slot * SETOR, buf, tam) != ESP_OK)
+        esp_partition_write(s_part, (size_t)slot * SETOR, buf, tam) != ESP_OK ||
+        (tp > 0 && esp_partition_write(s_part, (size_t)slot * SETOR + POS_NO_SETOR, &pb, tp) != ESP_OK))
         ESP_LOGW(TAG, "nao consegui gravar o registo da jornada");
 }
 
@@ -190,7 +222,12 @@ static int ev_ler(int64_t inicio, taco_evento_t *out, int max)
     if (n > max) n = max;
     if (n > MAX_EV) n = MAX_EV;
     if (n < 0) n = 0;
-    if (esp_partition_read(s_part, (size_t)slot * SETOR + sizeof c, out, sizeof(taco_evento_t) * n) != ESP_OK) return 0;
+    static ev_grav_t g[MAX_EV];
+    static pos_bloco_t pb;
+    if (esp_partition_read(s_part, (size_t)slot * SETOR + sizeof c, g, sizeof(ev_grav_t) * n) != ESP_OK) return 0;
+    ev_de_grav(g, n, out);
+    if (esp_partition_read(s_part, (size_t)slot * SETOR + POS_NO_SETOR, &pb, sizeof pb) == ESP_OK)
+        pos_repor(&pb, sizeof pb, inicio, out, n);   // jornadas de antes da 0.8.23 não têm
     return n;
 }
 
@@ -449,6 +486,7 @@ static void tarefa(void *arg)
                 s_falou_parado = true;
                 audio_falar1("caminhao_parado");
             }
+            if (s_parado && fresco && v < 10) ev_posicao(g.lat, g.lon);
             contar(dt, agora, v);
             verificar_semana(agora);
             avisos(agora);

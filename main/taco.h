@@ -60,11 +60,13 @@ bool taco_desfazer_apagar(void);               // repõe a última apagada
 void taco_esquecer_apagada(void);              // fim do tempo para desfazer
 
 // registo do que se fez na jornada: mudanças de atividade e infrações
+#define TEV_SEM_POS INT32_MAX
 enum { TEV_INFR_VEL = 10, TEV_INFR_PAUSA = 11, TEV_INFR_DIA = 12 };
 typedef struct {
     int32_t t;        // segundos desde o início da jornada
     uint8_t tipo;     // taco_ativ_t (início dessa atividade) ou TEV_INFR_*
     uint8_t _r[3];
+    int32_t lat, lon; // onde parou, em milionésimos de grau (TEV_SEM_POS = não se sabe)
 } taco_evento_t;
 
 // eventos de uma jornada: idx = -1 é a jornada aberta (fim = agora), 0.. = histórico.

@@ -1543,7 +1543,8 @@ static void abrir_jornada(int idx)
     const int W = 732;
     int32_t t0 = 0;
     int ativ = -1;   // antes do primeiro registo: desconhecido (cinzento)
-    static char lista[5000];
+    int i_ativ = 0;  // evento em que começou a atividade
+    static char lista[8000];
     int p = 0;
     lista[0] = 0;
     for (int i = 0; i <= n; i++) {
@@ -1570,17 +1571,20 @@ static void abrir_jornada(int idx)
             lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
             lv_obj_clear_flag(r, LV_OBJ_FLAG_CLICKABLE);
             if (ativ >= 0) {
-                char h0[8], h1[8], du[16];
+                char h0[8], h1[8], du[16], pos[40] = "";
                 fmt_hora(h0, sizeof h0, d.inicio + t0);
                 fmt_hora(h1, sizeof h1, d.inicio + t1);
                 fmt_dur(du, sizeof du, t1 - t0);
-                if (p < (int)sizeof lista - 100)
-                    p += snprintf(lista + p, sizeof lista - p, "%s–%s   %s   %s\n", h0, h1, jd_nome(ativ), du);
+                if (ativ == TACO_PAUSA && ev[i_ativ].lat != TEV_SEM_POS)   // só nas pausas
+                    snprintf(pos, sizeof pos, "   •   %.5f, %.5f", ev[i_ativ].lat / 1e6, ev[i_ativ].lon / 1e6);
+                if (p < (int)sizeof lista - 120)
+                    p += snprintf(lista + p, sizeof lista - p, "%s–%s   %s   %s%s\n", h0, h1, jd_nome(ativ), du, pos);
             }
         }
         if (fim) break;
         t0 = t1;
         ativ = ev[i].tipo;
+        i_ativ = i;
     }
     if (n == 0)
         snprintf(lista, sizeof lista, "Esta jornada é de antes da versão 0.8.0: só há o resumo, sem as atividades.");
