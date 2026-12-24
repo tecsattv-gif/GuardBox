@@ -1570,7 +1570,7 @@ static void abrir_jornada(int idx)
     int32_t t0 = 0;
     int ativ = -1;   // antes do primeiro registo: desconhecido (cinzento)
     int i_ativ = 0;  // evento em que começou a atividade
-    static char lista[8000];
+    static char lista[13000];
     int p = 0;
     lista[0] = 0;
     for (int i = 0; i <= n; i++) {
@@ -1601,7 +1601,7 @@ static void abrir_jornada(int idx)
                 fmt_hora(h0, sizeof h0, d.inicio + t0);
                 fmt_hora(h1, sizeof h1, d.inicio + t1);
                 fmt_dur(du, sizeof du, t1 - t0);
-                if ((ativ == TACO_PAUSA || ativ == TACO_CARGA) && ev[i_ativ].lat != TEV_SEM_POS)   // só pausa e carga
+                if (ev[i_ativ].lat != TEV_SEM_POS)   // onde parou ou de onde arrancou
                     snprintf(pos, sizeof pos, "   •   %.5f, %.5f", ev[i_ativ].lat / 1e6, ev[i_ativ].lon / 1e6);
                 if (p < (int)sizeof lista - 120)
                     p += snprintf(lista + p, sizeof lista - p, "%s–%s   %s   %s%s\n", h0, h1, jd_nome(ativ), du, pos);

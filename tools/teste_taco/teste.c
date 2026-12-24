@@ -56,6 +56,19 @@ int main(void)
     taco_mudar_fuso(3); conduz(28); OK(t.infr_cont == 1);
     novo(1); conduz(60); para(20, TACO_PAUSA); taco_mudar_fuso(3); taco_info(&t); OK(perto(t.pz_falta, 600));
     taco_mudar_fuso(1); corre(26 * 60, 0); OK(t.cond_cont == 0);
+    // coordenadas: parado e arranque (o GPS simulado marca 46.0 parado e outra coisa a andar)
+    novo(1); conduz(30); para(10, TACO_PAUSA); conduz(20); para(5, TACO_CARGA); conduz(3); corre(120, 0);
+    int nc = 0, nm = 0;
+    for (int i = 0; i < s_nev; i++) {
+        if (s_ev[i].tipo >= 10) continue;
+        if (s_ev[i].tipo == TACO_CONDUCAO) nc++;
+        if (s_ev[i].tipo == TACO_MARTELO) nm++;
+        OK(s_ev[i].lat == 46000000);
+    }
+    OK(nc == 3 && nm >= 1);
+    // sem parado conhecido: usa a posição atual; e sem GPS no arranque não inventa
+    novo(1); s_pp_t = 0; s_nev = 0; s.atividade = TACO_MARTELO; vel = 80; s_parado = false; corre(3, 80); OK(s_nev == 1 && s_ev[0].lat > 46000000 && s_ev[0].lat != TEV_SEM_POS);
+    s_ev[0].lat = TEV_SEM_POS; corre(90, 80); s_ev[0].lat = TEV_SEM_POS; corre(5, 80); OK(s_ev[0].lat == TEV_SEM_POS);
     puts("tudo certo");
     return 0;
 }

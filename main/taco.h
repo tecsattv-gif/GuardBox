@@ -73,7 +73,7 @@ typedef struct {
     int32_t t;        // segundos desde o início da jornada
     uint8_t tipo;     // taco_ativ_t (início dessa atividade) ou TEV_INFR_*
     uint8_t _r[3];
-    int32_t lat, lon; // onde parou, em milionésimos de grau (TEV_SEM_POS = não se sabe)
+    int32_t lat, lon; // onde começou, em milionésimos de grau (TEV_SEM_POS = não se sabe)
 } taco_evento_t;
 
 // eventos de uma jornada: idx = -1 é a jornada aberta (fim = agora), 0.. = histórico.

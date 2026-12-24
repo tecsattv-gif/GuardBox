@@ -153,16 +153,29 @@ static void ev_add(uint8_t tipo, int64_t quando)
     s_nev++;
 }
 
-// parado e com GPS: guarda onde parou (uma vez por paragem). Se não havia sinal ao
-// parar, fica com a primeira posição boa enquanto continua parado.
-static void ev_posicao(double lat, double lon)
+// Onde começou a atividade em curso (uma vez por atividade).
+// Parado (pausa, martelo, carga): a posição de agora; se não havia sinal ao parar, fica
+// a primeira boa enquanto continua parado.
+// Condução: o último sítio onde esteve parado, que é de onde arrancou (só se percebe que
+// anda uns metros depois). Sem isso, a posição de agora, mas só no primeiro minuto.
+static double s_pp_lat, s_pp_lon;    // última posição parado
+static int64_t s_pp_t = 0;           // e a hora dela
+
+static void ev_posicao(bool parado, bool boa, double lat, double lon, int64_t agora)
 {
+    if (parado && boa) { s_pp_lat = lat; s_pp_lon = lon; s_pp_t = agora; }
+    if (!s.aberta) return;
     for (int i = s_nev - 1; i >= 0; i--) {
         if (s_ev[i].tipo >= 10) continue;
-        if (s_ev[i].tipo != TACO_CONDUCAO && s_ev[i].lat == TEV_SEM_POS) {
-            s_ev[i].lat = (int32_t)lround(lat * 1e6);
-            s_ev[i].lon = (int32_t)lround(lon * 1e6);
-        }
+        if (s_ev[i].lat != TEV_SEM_POS) return;
+        if (s_ev[i].tipo == TACO_CONDUCAO) {
+            int64_t ini = s.inicio + s_ev[i].t;
+            if (parado || agora - ini > 60) return;
+            if (s_pp_t > 0 && ini >= s_pp_t && ini - s_pp_t <= 120) { lat = s_pp_lat; lon = s_pp_lon; }
+            else if (!boa) return;
+        } else if (!parado || !boa) return;
+        s_ev[i].lat = (int32_t)lround(lat * 1e6);
+        s_ev[i].lon = (int32_t)lround(lon * 1e6);
         return;
     }
 }
@@ -509,11 +522,11 @@ static void tarefa(void *arg)
                 s_falou_parado = true;
                 audio_falar1("caminhao_parado");
             }
-            if (s_parado && fresco && v < 10) ev_posicao(g.lat, g.lon);
             contar(dt, agora, v);
             verificar_semana(agora);
             avisos(agora);
         }
+        ev_posicao(s_parado, fresco && (!s_parado || v < 10), g.lat, g.lon, agora);
         bool gravar = (++ciclos % 30) == 0;
         xSemaphoreGive(s_mx);
         if (gravar) {
