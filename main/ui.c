@@ -955,6 +955,8 @@ static void atualizar_estados(lv_timer_t *t)
 }
 
 static void fmt_dur(char *b, size_t n, int32_t seg);
+static void mostrar(lv_obj_t *o, bool v);
+static void criar_amplitude(void);
 static void criar_rodape(void);
 
 static void criar_painel(void)
@@ -1075,6 +1077,7 @@ static void criar_painel(void)
 
     criar_cartoes_painel(col);
     criar_rodape();
+    criar_amplitude();
 
     // faixa de aviso (escondida até passar do limite)
     s_aviso = lv_obj_create(s_painel);
@@ -1097,6 +1100,7 @@ static void criar_painel(void)
 static lv_obj_t *s_taco, *s_radar, *s_park_tela;
 static lv_obj_t *s_pn_taco_tit, *s_pn_taco_val, *s_pn_rad_tit, *s_pn_rad_val;
 static lv_obj_t *s_rod, *s_rod_bar, *s_rod_txt, *s_rod_falta;   // rodapé do painel: condução contínua
+static lv_obj_t *s_am, *s_am_bar, *s_am_corte, *s_am_l13, *s_am_topo, *s_am_tit, *s_am_val;   // barra da amplitude
 
 static void fmt_hm(char *b, size_t n, int32_t seg)
 {
@@ -1190,6 +1194,94 @@ static void atualizar_rodape(const taco_info_t *t)
     lv_bar_set_value(s_rod_bar, v, LV_ANIM_OFF);
     lv_obj_set_style_bg_color(s_rod_bar, cor, LV_PART_INDICATOR);
     lv_obj_clear_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
+}
+
+// barra vertical da amplitude, entre o velocímetro e os cartões: enche de baixo para cima
+// desde o início da jornada até às 15 h, com um corte nas 13 h (Brasil: só até às 13 h).
+#define AM_ALT 282
+static void criar_amplitude(void)
+{
+    // área transparente (também serve de botão); as posições são relativas a (444, 58)
+    s_am = lv_obj_create(s_painel);
+    lv_obj_remove_style_all(s_am);
+    lv_obj_set_pos(s_am, 444, 58);
+    lv_obj_set_size(s_am, 62, 364);
+    lv_obj_clear_flag(s_am, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_am, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_am, abrir_taco, LV_EVENT_CLICKED, NULL);
+
+    s_am_topo = rotulo(s_am, &gb_font_18, COR_TEXTO, "15h");
+    lv_obj_align(s_am_topo, LV_ALIGN_TOP_RIGHT, 0, 2);
+    s_am_bar = lv_bar_create(s_am);
+    lv_obj_set_size(s_am_bar, 22, AM_ALT);
+    lv_obj_set_pos(s_am_bar, 35, 26);
+    lv_bar_set_range(s_am_bar, 0, 1000);
+    lv_obj_set_style_radius(s_am_bar, 7, LV_PART_MAIN);
+    lv_obj_set_style_radius(s_am_bar, 7, LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(s_am_bar, lv_color_hex(0x2A323B), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_am_bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_clear_flag(s_am_bar, LV_OBJ_FLAG_CLICKABLE);
+
+    s_am_corte = lv_obj_create(s_am);
+    lv_obj_remove_style_all(s_am_corte);
+    lv_obj_set_size(s_am_corte, 30, 4);
+    lv_obj_set_pos(s_am_corte, 31, 26 + AM_ALT * 2 / 15 - 2);
+    lv_obj_set_style_bg_color(s_am_corte, COR_TEXTO, 0);
+    lv_obj_set_style_bg_opa(s_am_corte, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(s_am_corte, LV_OBJ_FLAG_CLICKABLE);
+    s_am_l13 = rotulo(s_am, &gb_font_18, COR_TEXTO, "13h");
+    lv_obj_align(s_am_l13, LV_ALIGN_TOP_RIGHT, -34, 26 + AM_ALT * 2 / 15 - 11);
+
+    // nome na vertical, uma letra por linha
+    lv_obj_t *n = rotulo(s_am, &gb_font_18, COR_FRACO, "A\nM\nP\nL\nI\nT\nU\nD\nE");
+    lv_obj_set_width(n, 24);
+    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_line_space(n, -3, 0);
+    lv_obj_set_pos(n, 4, 86);
+
+    // quanto falta, por baixo da barra (fora da área: é mais largo do que ela)
+    s_am_tit = rotulo(s_painel, &gb_font_18, COR_FRACO, "");
+    lv_obj_align(s_am_tit, LV_ALIGN_TOP_RIGHT, -299, 370);
+    s_am_val = rotulo(s_painel, &gb_font_24, COR_TEXTO, "");
+    lv_obj_align(s_am_val, LV_ALIGN_TOP_RIGHT, -299, 392);
+    lv_obj_add_flag(s_am, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_am_tit, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_am_val, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void atualizar_amplitude(const taco_info_t *t)
+{
+    bool ver = t->aberta && t->tem_hora;
+    // o aviso de velocidade ocupa o canto do texto; a barra continua à vista
+    bool txt = ver && lv_obj_has_flag(s_aviso, LV_OBJ_FLAG_HIDDEN);
+    mostrar(s_am, ver);
+    mostrar(s_am_tit, txt);
+    mostrar(s_am_val, txt);
+    if (!ver) return;
+
+    const int32_t h13 = 13 * 3600, h15 = 15 * 3600;
+    int32_t seg = (int32_t)(t->agora - t->inicio);
+    if (seg < 0) seg = 0;
+    int32_t topo = t->brasil ? h13 : h15;
+    // as 15 h só valem na Europa e com descansos reduzidos por gastar
+    int32_t limite = !t->brasil && t->red_disp > 0 ? h15 : h13;
+    bool passou = seg >= limite;
+    bool extra = !passou && seg >= h13;
+    lv_color_t cor = passou ? COR_VERMELHO : extra ? COR_AMARELO : COR_DESTAQUE;
+
+    lv_label_set_text(s_am_topo, t->brasil ? "13h" : "15h");
+    lv_obj_set_style_text_color(s_am_topo, limite == topo ? COR_TEXTO : COR_FRACO, 0);
+    mostrar(s_am_corte, !t->brasil);
+    mostrar(s_am_l13, !t->brasil);
+    lv_bar_set_value(s_am_bar, seg >= topo ? 1000 : (int32_t)((int64_t)seg * 1000 / topo), LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_am_bar, cor, LV_PART_INDICATOR);
+
+    // conta primeiro para as 13 h; passadas essas, para as 15 h (se ainda as há)
+    char x[16];
+    fmt_hm(x, sizeof x, passou ? seg - limite : (extra ? h15 : h13) - seg);
+    lv_label_set_text(s_am_tit, passou ? "passou" : "faltam");
+    lv_label_set_text(s_am_val, x);
+    lv_obj_set_style_text_color(s_am_val, passou || extra ? cor : COR_TEXTO, 0);
 }
 
 // o que o círculo do velocímetro conta com o camião parado: pausa, descanso, carga ou martelo
@@ -2531,6 +2623,7 @@ static void atualizar_extra(lv_timer_t *tm)
     fuso_automatico();
     atualizar_circulo(&t);
     atualizar_rodape(&t);
+    atualizar_amplitude(&t);
 
     // ponte Bluetooth: estado no TacoGuard e PIN pedido pelo tacógrafo
     {

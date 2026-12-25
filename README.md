@@ -139,6 +139,11 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.29** – **barra da amplitude no painel.** Com a jornada aberta aparece, entre o velocímetro e os cartões, uma barra vertical com o nome **AMPLITUDE** ao lado. Enche de baixo para cima desde o início da jornada.
+  - **Europa:** a barra vai até às **15 h**, com um corte branco nas **13 h**. Por baixo diz quanto falta: primeiro para as 13 h; passadas essas, para as 15 h, se ainda há descansos reduzidos na semana.
+  - **Brasil:** ao escolher Brasil, a barra passa a ir só até às **13 h**, sem corte.
+  - **Cores:** verde até às 13 h, amarela entre as 13 h e as 15 h, vermelha passado o limite ("passou 0h12"). Sem descansos reduzidos disponíveis fica vermelha logo nas 13 h.
+  - Tocar nela abre o TacoGuard. Some com a jornada fechada. Com o aviso de velocidade no ecrã a barra continua, só sai o texto do tempo.
 - **v0.8.28** – **hora automática pelo GPS.** Em Configurações → Fuso horário há o botão **Automático (GPS)**, que fica ligado por omissão (menos com as regras do Brasil): o relógio segue o país onde o caminhão está.
   - Muda depois de **2 minutos** seguidos no país novo; ao ligar a placa, vale logo a primeira posição. No mar (ferry) fica a hora que tinha. Junto à fronteira o erro do mapa pode chegar a cerca de 1 km.
   - **Horário de verão** só onde existe: UE, Reino Unido, Suíça, Noruega, Balcãs e Ucrânia (último domingo de março a último domingo de outubro). Turquia, Bielorrússia, Rússia ocidental, Kaliningrado e Islândia têm a hora certa, sem verão. O Brasil também não tem, e escolhe-se sempre à mão, porque muda as regras.
