@@ -12,7 +12,8 @@
 // - jornada de 8 h + 2 h extra: conta condução, martelo e carga (a espera também);
 // - 11 h de descanso seguidas em cada 24 h: amplitude 13 h, sem reduzidos.
 // Tudo fica na NVS; se a placa desligar (ignição), o tempo desligado conta
-// como a atividade em que estava (condução passa a pausa).
+// como a atividade em que estava. Condução: se foram até 5 min e o camião já vem a
+// andar quando a placa volta, continua condução; senão passa a pausa.
 #include "taco.h"
 
 #include <math.h>
@@ -38,6 +39,7 @@ static const char *TAG = "taco";
 #define H(x) ((int32_t)((x) * 3600))
 #define MINUTOS(x) ((int32_t)((x) * 60))
 #define MAX_HIST 28
+#define DESLIGADO_CURTO MINUTOS(5)   // até aqui, e a andar ao voltar, foi sempre condução
 #define MAGIC 0x54414331u   // "TAC1"
 // registo de cada jornada: um setor de 4 KB por jornada na partição "storage",
 // gravado diretamente (sem sistema de ficheiros: não há formatação no arranque)
@@ -488,10 +490,16 @@ static void tarefa(void *arg)
         if (!s_tem_hora) {
             s_tem_hora = true;
             // a placa esteve desligada: o tempo desligado conta como a atividade
-            // em que estava (condução vira pausa: com a ignição desligada não há condução)
+            // em que estava. Condução vira pausa (com a ignição desligada não há condução),
+            // menos se foi só a placa que se desligou: pouco tempo e o camião já a andar
+            bool seguiu = false;
             if (s.aberta && s.ultimo_t > 0 && agora > s.ultimo_t) {
                 int64_t gap = agora - s.ultimo_t;
-                if (gap > 20) {
+                seguiu = s.atividade == TACO_CONDUCAO && gap <= DESLIGADO_CURTO && v >= MOV_KMH_CERTO;
+                if (seguiu) {
+                    contar(gap, agora, 0);   // os km desse bocado não se sabem
+                    ESP_LOGI(TAG, "desligado %lld s em andamento (condução)", (long long)gap);
+                } else if (gap > 20) {
                     if (s.atividade == TACO_CONDUCAO) mudar(TACO_PAUSA, s.ultimo_t);
                     contar(gap, agora, 0);
                     ESP_LOGI(TAG, "desligado %lld s (conta como %d)", (long long)gap, s.atividade);
@@ -500,7 +508,7 @@ static void tarefa(void *arg)
             s.ultimo_t = agora;
             reparar_aberta(agora);
             verificar_semana(agora);
-            s_parado = true;
+            s_parado = !seguiu;   // se afinal estiver parado, percebe-se em 10 s
             s_parado_desde = agora;
         }
         int64_t dt = agora - s.ultimo_t;
