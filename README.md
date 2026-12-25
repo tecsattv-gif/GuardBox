@@ -139,6 +139,7 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.30** – **texto da atualização mais claro.** Em Configurações → Atualização automática, quando há versão nova, aparece a que está instalada e a que foi encontrada: "Instalada: 0.8.30 • Nova: 0.8.31". Com o caminhão a andar acrescenta "(pare para instalar)", porque a caixa **Atualizar** só abre com ele parado.
 - **v0.8.29** – **barra da amplitude no painel.** Com a jornada aberta aparece, entre o velocímetro e os cartões, uma barra vertical com o nome **AMPLITUDE** ao lado. Enche de baixo para cima desde o início da jornada.
   - **Europa:** a barra vai até às **15 h**, com um corte branco nas **13 h**. Por baixo diz quanto falta: primeiro para as 13 h; passadas essas, para as 15 h, se ainda há descansos reduzidos na semana.
   - **Brasil:** ao escolher Brasil, a barra passa a ir só até às **13 h**, sem corte.

@@ -905,11 +905,20 @@ static void atualizar_estados(lv_timer_t *t)
     }
 
     // atualizações
+    gps_data_t g;
+    gps_get(&g);
+    bool parado = !g.valid || g.speed_kmh < 5;
     ota_estado_t o = ota_estado();
     switch (o) {
         case OTA_A_VERIFICAR:   snprintf(b, sizeof b, "A procurar versão nova…"); break;
         case OTA_EM_DIA:        snprintf(b, sizeof b, "Versão %s é a mais recente", s_versao); break;
-        case OTA_DISPONIVEL:    snprintf(b, sizeof b, "Versão nova: %s", ota_versao_nova()); break;
+        case OTA_DISPONIVEL:    {
+            // diz sempre qual está instalada, para não se confundir com a encontrada
+            const char *nv = ota_versao_nova();
+            snprintf(b, sizeof b, "Instalada: %s  •  Nova: %s%s", s_versao, nv[0] == 'v' ? nv + 1 : nv,
+                     parado ? "" : " (pare para instalar)");
+            break;
+        }
         case OTA_A_DESCARREGAR: snprintf(b, sizeof b, "A instalar… %d%%", ota_progresso()); break;
         case OTA_ERRO:          snprintf(b, sizeof b, "%s", ota_erro()); break;
         default:                snprintf(b, sizeof b, w == WIFI_LIGADO ? "Versão %s" : "Precisa de Wi-Fi (versão %s)", s_versao); break;
@@ -917,9 +926,6 @@ static void atualizar_estados(lv_timer_t *t)
     lv_label_set_text(s_cfg_ota, b);
 
     // caixa de autorização: só com o camião parado
-    gps_data_t g;
-    gps_get(&g);
-    bool parado = !g.valid || g.speed_kmh < 5;
     if (o == OTA_DISPONIVEL && parado) {
         if (!s_ota_mostrado || lv_obj_has_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN)) {
             if (!s_ota_mostrado) {
