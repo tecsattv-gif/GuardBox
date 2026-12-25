@@ -937,6 +937,7 @@ static void atualizar_estados(lv_timer_t *t)
 }
 
 static void fmt_dur(char *b, size_t n, int32_t seg);
+static void criar_rodape(void);
 
 static void criar_painel(void)
 {
@@ -1055,6 +1056,7 @@ static void criar_painel(void)
     lv_obj_align(s_estado, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     criar_cartoes_painel(col);
+    criar_rodape();
 
     // faixa de aviso (escondida até passar do limite)
     s_aviso = lv_obj_create(s_painel);
@@ -1076,6 +1078,7 @@ static void criar_painel(void)
 // ================================================================ TacoGuard, SpeedGuard e avisos
 static lv_obj_t *s_taco, *s_radar, *s_park_tela;
 static lv_obj_t *s_pn_taco_tit, *s_pn_taco_val, *s_pn_rad_tit, *s_pn_rad_val;
+static lv_obj_t *s_rod, *s_rod_bar, *s_rod_txt, *s_rod_falta;   // rodapé do painel: condução contínua
 
 static void fmt_hm(char *b, size_t n, int32_t seg)
 {
@@ -1115,6 +1118,57 @@ static lv_color_t ativ_cor(taco_ativ_t a)
 static void abrir_taco(lv_event_t *e)  { (void)e; ir_para(s_taco, true); }
 static void abrir_radar(lv_event_t *e) { (void)e; ir_para(s_radar, true); }
 static void voltar_radar(lv_event_t *e) { (void)e; ir_para(s_radar, false); }
+
+// rodapé do painel: condução desde a última pausa, na cor da condução, a encher até às
+// 4h30 (Brasil: 5h30); passado o limite fica vermelha. Só com a jornada aberta.
+static void criar_rodape(void)
+{
+    s_rod = lv_obj_create(s_painel);
+    lv_obj_remove_style_all(s_rod);
+    lv_obj_set_size(s_rod, 760, 36);
+    lv_obj_align(s_rod, LV_ALIGN_TOP_LEFT, 20, 428);   // acima da moldura de baixo
+    lv_obj_set_style_bg_color(s_rod, COR_CARTAO, 0);
+    lv_obj_set_style_bg_opa(s_rod, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(s_rod, 10, 0);
+    lv_obj_clear_flag(s_rod, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_rod, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_rod, abrir_taco, LV_EVENT_CLICKED, NULL);
+    s_rod_txt = rotulo(s_rod, &gb_font_24, COR_TEXTO, "");
+    lv_obj_align(s_rod_txt, LV_ALIGN_LEFT_MID, 14, 0);
+    s_rod_falta = rotulo(s_rod, &gb_font_24, COR_TEXTO, "");
+    lv_obj_align(s_rod_falta, LV_ALIGN_RIGHT_MID, -14, 0);
+    s_rod_bar = lv_bar_create(s_rod);
+    lv_obj_set_size(s_rod_bar, 356, 20);
+    lv_obj_align(s_rod_bar, LV_ALIGN_LEFT_MID, 214, 0);
+    lv_bar_set_range(s_rod_bar, 0, 1000);
+    lv_obj_set_style_bg_color(s_rod_bar, lv_color_hex(0x2A323B), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(s_rod_bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_clear_flag(s_rod_bar, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void atualizar_rodape(const taco_info_t *t)
+{
+    // o aviso de velocidade ocupa este canto: enquanto está no ecrã, o rodapé sai
+    if (!t->aberta || !t->tem_hora || !lv_obj_has_flag(s_aviso, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_add_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    char b[48], x[16];
+    bool passou = t->cond_cont >= t->lim_cont;
+    lv_color_t cor = passou ? COR_VERMELHO : ativ_cor(TACO_CONDUCAO);
+    fmt_hm(x, sizeof x, t->cond_cont);
+    snprintf(b, sizeof b, "Condução %s", x);
+    lv_label_set_text(s_rod_txt, b);
+    fmt_hm(x, sizeof x, passou ? t->cond_cont - t->lim_cont : t->falta_pausa);
+    snprintf(b, sizeof b, passou ? "passou %s" : "faltam %s", x);
+    lv_label_set_text(s_rod_falta, b);
+    lv_obj_set_style_text_color(s_rod_falta, passou ? COR_VERMELHO : COR_TEXTO, 0);
+    int32_t v = passou ? 1000 : (int32_t)((int64_t)t->cond_cont * 1000 / t->lim_cont);
+    lv_bar_set_value(s_rod_bar, v, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(s_rod_bar, cor, LV_PART_INDICATOR);
+    lv_obj_clear_flag(s_rod, LV_OBJ_FLAG_HIDDEN);
+}
 
 // o que o círculo do velocímetro conta com o camião parado: pausa, descanso, carga ou martelo
 static void atualizar_circulo(const taco_info_t *t)
@@ -2453,6 +2507,7 @@ static void atualizar_extra(lv_timer_t *tm)
     }
     if (ativa == s_taco) atualizar_taco_tela(&t);
     atualizar_circulo(&t);
+    atualizar_rodape(&t);
 
     // ponte Bluetooth: estado no TacoGuard e PIN pedido pelo tacógrafo
     {
