@@ -9,11 +9,15 @@ typedef enum {
     OTA_DISPONIVEL,      // há versão nova: esperar autorização no ecrã
     OTA_A_DESCARREGAR,
     OTA_ERRO,
+    OTA_PRONTA,          // instalada: reinicia assim que o camião parar
 } ota_estado_t;
 
 void ota_iniciar(const char *versao_atual);   // verifica ao ligar o Wi-Fi e de 6 em 6 horas
 void ota_verificar_agora(void);
 void ota_aceitar(void);          // o utilizador tocou em "Atualizar"
+bool ota_aceite(void);           // já autorizada (à espera do Wi-Fi para começar)
+void ota_movimento(bool gps_ok, float kmh);   // chamar várias vezes por segundo
+bool ota_parado(void);           // camião parado (é preciso para perguntar e para reiniciar)
 void ota_recusar(void);          // "Agora não" (volta a perguntar no próximo arranque)
 ota_estado_t ota_estado(void);
 const char *ota_versao_nova(void);

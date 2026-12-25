@@ -39,6 +39,11 @@ static char s_erro[96] = "";
 static size_t s_lido = 0;         // já gravado na outra área de programa...
 static char s_lido_tag[32] = "";  // ...desta versão
 static volatile int s_tentativa = 0;
+// 0.8.31: em andamento não se pergunta nem se reinicia. Entre 5 e 8 km/h fica como estava
+// (parado, o GPS pode marcar 5 ou 6); sem sinal (túnel) também: quem ia a andar, continua a andar.
+#define REINICIO_PARADO_US (10 * 1000000LL)   // arrancou e parou: 10 s parado antes de reiniciar
+static volatile bool s_andando = false;
+static volatile uint32_t s_parou_ms = 0;      // quando parou depois de andar (0 = não andou)
 
 static void versao_num(const char *v, int out[3])
 {
@@ -194,6 +199,26 @@ static esp_err_t descarregar(const char *url)
     return e;
 }
 
+void ota_movimento(bool gps_ok, float kmh)
+{
+    if (!gps_ok) return;
+    if (kmh >= 8) s_andando = true;
+    else if (kmh < 5 && s_andando) {
+        uint32_t ms = (uint32_t)(esp_timer_get_time() / 1000);
+        s_parou_ms = ms ? ms : 1;
+        s_andando = false;
+    }
+}
+
+bool ota_parado(void) { return !s_andando; }
+
+static bool pode_reiniciar(void)
+{
+    if (s_andando) return false;
+    uint32_t p = s_parou_ms;
+    return p == 0 || (uint32_t)(esp_timer_get_time() / 1000) - p >= REINICIO_PARADO_US / 1000;
+}
+
 static void instalar(void)
 {
     char url[160];
@@ -244,6 +269,8 @@ static void instalar(void)
     // 0.8.3: a ponte já não é mandada atualizar aqui (ao reiniciar, a placa
     // fazia logo pedidos à internet e a ponte ficava sem memória). A versão
     // nova pede-lho 90 s depois de arrancar (ponte_auto_atualizar).
+    s_estado = OTA_PRONTA;
+    while (!pode_reiniciar()) vTaskDelay(pdMS_TO_TICKS(500));
     ESP_LOGI(TAG, "atualizacao instalada (%s) - a reiniciar", s_tag);
     vTaskDelay(pdMS_TO_TICKS(1500));
     esp_restart();
@@ -280,12 +307,13 @@ void ota_iniciar(const char *versao_atual)
 
 void ota_verificar_agora(void)
 {
-    if (s_estado == OTA_DISPONIVEL) return;
+    if (s_estado == OTA_DISPONIVEL || s_estado == OTA_A_DESCARREGAR || s_estado == OTA_PRONTA) return;
     s_pedido_verificar = true;
     s_estado = OTA_A_VERIFICAR;
 }
 
 void ota_aceitar(void) { s_aceite = true; }
+bool ota_aceite(void) { return s_aceite; }
 
 void ota_recusar(void)
 {

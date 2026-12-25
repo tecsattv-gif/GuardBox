@@ -6,7 +6,8 @@ static uint8_t srv[TOTAL], fl[TOTAL];
 static int64_t us; static bool reiniciou, sem_206, muda, sem_net, corrompe; static int cai_a_cada, ligacoes, wifi_volta;
 static struct { size_t pos, ini; int st; bool fim; int estado; } o;
 int64_t esp_timer_get_time(void) { return us; }
-void vTaskDelay(int ms) { us += ms * 1000LL; if (wifi_volta > 0) wifi_volta--; }
+static int64_t para_em, parou_us; static float vel_t; static bool sem_gps;
+void vTaskDelay(int ms) { us += ms * 1000LL; if (para_em) { bool p = us >= para_em; if (p && !parou_us) parou_us = us; ota_movimento(!sem_gps || p, sem_gps && !p ? 0 : p ? 0 : vel_t); } if (wifi_volta > 0) wifi_volta--; }
 void esp_restart(void) { reiniciou = true; }
 wifi_estado_t wifi_estado(void) { return wifi_volta ? WIFI_A_LIGAR : WIFI_LIGADO; }
 bool wifi_proprio_ligado(void) { return !wifi_volta; }
@@ -45,6 +46,15 @@ int main(void)
     limpa(); muda = true; corre("fica calado"); muda = false; strcpy(s_tag, "v9.9.10"); corre("  saiu outra versao: do zero"); assert(reiniciou && o.ini == 0);
     limpa(); sem_net = true; corre("sem internet"); assert(!reiniciou && ligacoes == MAX_SEM_AVANCO);
     limpa(); corrompe = true; corre("imagem estragada"); assert(!reiniciou && ligacoes == 2);
+    // trava: a andar não reinicia; só 10 s depois de parar
+    limpa(); us = 5000000; ota_movimento(true, 80); assert(!ota_parado()); para_em = us + 1800000000LL; vel_t = 80; parou_us = 0;
+    corre("a andar: espera parar"); printf("  parou %lld s, reiniciou %lld s\n", (long long)parou_us/1000000, (long long)us/1000000); fflush(stdout); assert(reiniciou && parou_us && us - parou_us >= 9000000 && us - parou_us < 14000000);
+    para_em = us + 900000000LL; parou_us = 0; sem_gps = true; ota_movimento(true, 80); ota_movimento(false, 0); assert(!ota_parado());
+    limpa(); corre("tunel sem GPS: espera parar"); assert(reiniciou && parou_us && us >= para_em + 9000000);
+    para_em = 0; sem_gps = false; ota_movimento(true, 6); assert(ota_parado());   // ruído do GPS parado
+    ota_movimento(true, 9); ota_movimento(true, 6); assert(!ota_parado()); ota_movimento(true, 1); assert(ota_parado());
+    s_estado = OTA_A_DESCARREGAR; ota_verificar_agora(); assert(s_estado == OTA_A_DESCARREGAR);
+    s_estado = OTA_PRONTA; ota_verificar_agora(); assert(s_estado == OTA_PRONTA);
     http_n = 0; http_st = 200; verificar(); assert(s_estado == OTA_DISPONIVEL && http_n == 1);
     http_n = 0; http_st = 403; verificar(); assert(s_estado == OTA_ERRO && http_n == 1); puts(s_erro);
     http_n = 0; http_st = -1; verificar(); assert(s_estado == OTA_ERRO && http_n == 3); puts(s_erro);

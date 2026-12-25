@@ -845,7 +845,7 @@ static void criar_config(void)
 
 // ---------------------------------------------------------------- avisos de atualização
 static lv_obj_t *s_ota_caixa, *s_ota_txt, *s_ota_barra, *s_ota_sim, *s_ota_nao;
-static bool s_ota_mostrado = false;
+static void mostrar(lv_obj_t *o, bool v);
 
 static void ota_sim(lv_event_t *e) { (void)e; ota_aceitar(); }
 static void ota_nao(lv_event_t *e) { (void)e; ota_recusar(); lv_obj_add_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN); }
@@ -855,7 +855,7 @@ static void criar_caixa_ota(void)
     s_ota_caixa = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_ota_caixa);
     lv_obj_set_size(s_ota_caixa, 560, 250);
-    lv_obj_center(s_ota_caixa);
+    lv_obj_align(s_ota_caixa, LV_ALIGN_TOP_MID, 0, 58);   // acima do cartão "Camião parado", para não ficar tapada
     lv_obj_set_style_bg_color(s_ota_caixa, COR_CARTAO, 0);
     lv_obj_set_style_bg_opa(s_ota_caixa, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(s_ota_caixa, COR_DESTAQUE, 0);
@@ -907,7 +907,8 @@ static void atualizar_estados(lv_timer_t *t)
     // atualizações
     gps_data_t g;
     gps_get(&g);
-    bool parado = !g.valid || g.speed_kmh < 5;
+    ota_movimento(g.valid && esp_timer_get_time() - g.last_update_us < 3000000, g.speed_kmh);
+    bool parado = ota_parado();
     ota_estado_t o = ota_estado();
     switch (o) {
         case OTA_A_VERIFICAR:   snprintf(b, sizeof b, "A procurar versão nova…"); break;
@@ -920,48 +921,50 @@ static void atualizar_estados(lv_timer_t *t)
             break;
         }
         case OTA_A_DESCARREGAR: snprintf(b, sizeof b, "A instalar… %d%%", ota_progresso()); break;
+        case OTA_PRONTA:        snprintf(b, sizeof b, "Versão %s instalada: reinicia quando parar", ota_versao_nova()); break;
         case OTA_ERRO:          snprintf(b, sizeof b, "%s", ota_erro()); break;
         default:                snprintf(b, sizeof b, w == WIFI_LIGADO ? "Versão %s" : "Precisa de Wi-Fi (versão %s)", s_versao); break;
     }
     lv_label_set_text(s_cfg_ota, b);
 
-    // caixa de autorização: só com o camião parado
-    if (o == OTA_DISPONIVEL && parado) {
-        if (!s_ota_mostrado || lv_obj_has_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN)) {
-            if (!s_ota_mostrado) {
-                snprintf(b, sizeof b, "Há uma versão nova do GuardBox: %s\nInstalar agora?", ota_versao_nova());
-                lv_label_set_text(s_ota_txt, b);
-                lv_obj_clear_flag(s_ota_sim, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(s_ota_nao, LV_OBJ_FLAG_HIDDEN);
-                lv_label_set_text(lv_obj_get_child(s_ota_nao, 0), "Agora não");
-                lv_obj_add_flag(s_ota_barra, LV_OBJ_FLAG_HIDDEN);
-                lv_obj_clear_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN);
-                s_ota_mostrado = true;
-            }
-        }
+    // caixa da atualização: só com o camião parado. Ao arrancar sai da frente (a descarga
+    // continua) e volta na paragem seguinte.
+    bool cx = !lv_obj_has_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN);
+    bool bts = false, barra_v = false;   // botões / barra de progresso
+    if (o == OTA_DISPONIVEL) {
+        cx = parado;
+        bts = true;
+        if (!ota_aceite()) snprintf(b, sizeof b, "Há uma versão nova do GuardBox: %s\nInstalar agora?", ota_versao_nova());
+        else if (w != WIFI_LIGADO) snprintf(b, sizeof b, "Sem Wi-Fi: veja o hotspot do telefone.\nQuando voltar, começa sozinho.");
+        else snprintf(b, sizeof b, "A começar…");
     } else if (o == OTA_A_DESCARREGAR) {
+        cx = parado;
+        barra_v = true;
         int nt = ota_tentativa();
-        if (nt > 1) snprintf(b, sizeof b, "A instalar a versão %s…  %d%%\nNão desligue o GuardBox\nA ligação caiu: a continuar (%d.ª vez)", ota_versao_nova(), ota_progresso(), nt);
-        else snprintf(b, sizeof b, "A instalar a versão %s…  %d%%\nNão desligue o GuardBox", ota_versao_nova(), ota_progresso());
-        lv_label_set_text(s_ota_txt, b);
-        lv_obj_add_flag(s_ota_sim, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_ota_nao, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(s_ota_barra, LV_OBJ_FLAG_HIDDEN);
+        int k = snprintf(b, sizeof b, "A instalar a versão %s…  %d%%\nNão desligue o GuardBox", ota_versao_nova(), ota_progresso());
+        if (w != WIFI_LIGADO) snprintf(b + k, sizeof b - k, "\nSem Wi-Fi: à espera do hotspot");
+        else if (nt > 1) snprintf(b + k, sizeof b - k, "\nA ligação caiu: a continuar (%d.ª vez)", nt);
         lv_bar_set_value(s_ota_barra, ota_progresso(), LV_ANIM_OFF);
-        lv_obj_clear_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN);
-    } else if (o == OTA_ERRO && !lv_obj_has_flag(s_ota_caixa, LV_OBJ_FLAG_HIDDEN)) {
+    } else if (o == OTA_PRONTA) {
+        cx = parado;
+        barra_v = true;
+        lv_bar_set_value(s_ota_barra, 100, LV_ANIM_OFF);
+        snprintf(b, sizeof b, "Versão %s instalada\nA reiniciar…", ota_versao_nova());
+    } else if (o == OTA_ERRO) {
+        if (!parado) cx = false;
         snprintf(b, sizeof b, "A atualização falhou\n%s", ota_erro());
+    } else cx = false;
+    if (cx) {
         lv_label_set_text(s_ota_txt, b);
-        lv_obj_add_flag(s_ota_barra, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(s_ota_sim, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(s_ota_nao, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(lv_obj_get_child(s_ota_nao, 0), "Fechar");
+        mostrar(s_ota_sim, bts && !ota_aceite());
+        mostrar(s_ota_nao, !barra_v);
+        lv_label_set_text(lv_obj_get_child(s_ota_nao, 0), bts ? "Agora não" : "Fechar");
+        mostrar(s_ota_barra, barra_v);
     }
-    if (o != OTA_DISPONIVEL && o != OTA_A_DESCARREGAR) s_ota_mostrado = false;
+    mostrar(s_ota_caixa, cx);
 }
 
 static void fmt_dur(char *b, size_t n, int32_t seg);
-static void mostrar(lv_obj_t *o, bool v);
 static void criar_amplitude(void);
 static void criar_rodape(void);
 
@@ -1881,6 +1884,8 @@ static void criar_taco(void)
     s_tg_ativ = matriz(c, ativ, 420, 44);
     lv_btnmatrix_set_btn_ctrl_all(s_tg_ativ, LV_BTNMATRIX_CTRL_CHECKABLE);
     lv_btnmatrix_set_one_checked(s_tg_ativ, true);
+    lv_obj_set_style_text_font(s_tg_ativ, &gb_font_24, LV_PART_ITEMS);   // lê-se melhor ao sol
+    lv_obj_set_style_text_color(s_tg_ativ, lv_color_black(), LV_PART_ITEMS | LV_STATE_CHECKED);
     lv_obj_align(s_tg_ativ, LV_ALIGN_BOTTOM_LEFT, 0, 0);
     lv_obj_add_event_cb(s_tg_ativ, tg_ativ_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
