@@ -49,3 +49,6 @@ CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 CONFIG_LV_USE_TABVIEW=y
 CONFIG_LV_USE_BTNMATRIX=y
 CONFIG_LV_USE_MSGBOX=y
+# ligações seguras (TLS) na PSRAM: na memória interna, várias ao mesmo tempo deixavam o
+# Wi-Fi (ESP-Hosted) sem espaço, e ele reinicia a placa quando isso acontece
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

@@ -19,6 +19,7 @@
 #include "wifi.h"
 #include "net.h"
 #include "ponte.h"
+#include "diag.h"
 
 static const char *TAG = "ota";
 
@@ -273,6 +274,7 @@ static void instalar(void)
     while (!pode_reiniciar()) vTaskDelay(pdMS_TO_TICKS(500));
     ESP_LOGI(TAG, "atualizacao instalada (%s) - a reiniciar", s_tag);
     vTaskDelay(pdMS_TO_TICKS(1500));
+    diag_marcar_atualizacao();
     esp_restart();
 }
 

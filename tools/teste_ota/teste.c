@@ -1,5 +1,6 @@
 #include <assert.h>
 #include <stdio.h>
+void diag_marcar_atualizacao(void) {}
 #include "../../main/ota.c"
 #define TOTAL 3474416
 static uint8_t srv[TOTAL], fl[TOTAL];

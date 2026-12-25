@@ -14,6 +14,7 @@
 
 #include "cJSON.h"
 #include "esp_heap_caps.h"
+#include "clima.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -665,6 +666,7 @@ static void tarefa_rede(void *arg)
                 aplicar_comunidade();
             }
         }
+        clima_passo();
     }
 }
 

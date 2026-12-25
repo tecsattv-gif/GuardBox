@@ -5,7 +5,7 @@ if(NOT EXISTS "${CMAKE_CURRENT_LIST_DIR}/base.bin")
     file(WRITE "${CMAKE_CURRENT_LIST_DIR}/base.bin" "vazia")
 endif()
 idf_component_register(
-    SRCS "main.c" "gps.c" "ui.c" "config.c" "fuso.c" "wifi.c" "ota.c" "audio.c" "sdcard.c" "taco.c" "radar.c" "base.c" "net.c" "clima.c" "ponte.c" "board_p4.c" "lvgl_glue.c" ${FONT_SRCS}
+    SRCS "main.c" "gps.c" "ui.c" "config.c" "fuso.c" "wifi.c" "ota.c" "audio.c" "sdcard.c" "taco.c" "radar.c" "base.c" "net.c" "clima.c" "diag.c" "ponte.c" "board_p4.c" "lvgl_glue.c" ${FONT_SRCS}
     INCLUDE_DIRS "."
     EMBED_FILES "bip.wav" "base.bin"
     REQUIRES esp_driver_uart esp_driver_gpio esp_driver_i2c esp_driver_ledc esp_driver_ppa esp_driver_i2s esp_driver_sdmmc sdmmc fatfs vfs esp_partition
@@ -15,3 +15,5 @@ idf_component_register(
 # avisos de fontes geradas e do código da placa não devem parar a compilação
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-unused-variable -Wno-unused-function -Wno-comment
     -Wno-error=deprecated-declarations -Wno-cast-function-type -Wno-stringop-truncation -Wno-format-truncation -Wno-format-overflow)
+# diag.c guarda o motivo das falhas antes de a placa reiniciar
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")

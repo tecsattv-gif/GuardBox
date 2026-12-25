@@ -139,6 +139,9 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.34** – **reinícios inesperados.** Na 0.8.33 a placa reiniciou sozinha duas vezes numa viagem. A causa ainda não está confirmada; esta versão tira o suspeito mais provável e passa a registar o motivo.
+  - **Mais memória interna livre:** as ligações seguras à internet passam para a PSRAM e a temperatura deixa de ter tarefa própria. A biblioteca do Wi-Fi (ESP-Hosted) reinicia a placa quando fica sem memória interna ou perde a comunicação com o ESP32-C6.
+  - **Registo dos reinícios:** no fim das Configurações aparece "Reinícios inesperados", com a hora, o motivo, o tempo ligado, a memória interna (mínimo livre / maior bloco) e, nas falhas do programa, a tarefa, o endereço e a mensagem. Ligar a corrente e instalar uma atualização não contam. Só aparece se houver algum.
 - **v0.8.33** – **temperatura ao lado do relógio.** À direita da data aparece a temperatura do ar no local, em °C.
   - A placa não tem sensor: a temperatura vem do serviço gratuito [Open-Meteo](https://open-meteo.com/) (dados CC BY 4.0, uso não comercial, sem chave), pelo Wi-Fi da própria placa. Para isso é enviada a posição do GPS arredondada a cerca de 1 km.
   - Atualiza de 10 em 10 minutos, ou mais cedo se o caminhão andou 15 km. Aparece cerca de 1 minuto depois de ligar, com GPS e internet; sem dados novos há 40 minutos, desaparece.

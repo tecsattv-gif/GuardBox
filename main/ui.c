@@ -15,6 +15,7 @@
 #include "wifi.h"
 #include "ota.h"
 #include "clima.h"
+#include "diag.h"
 #include "audio.h"
 #include "taco.h"
 #include "radar.h"
@@ -838,6 +839,20 @@ static void criar_config(void)
     lv_obj_align(bo, LV_ALIGN_RIGHT_MID, 0, 0);
 
     criar_config_extra(lista);
+
+    // reinícios inesperados: o que o diag.c guardou
+    char rn[420], rt[48];
+    int nr = diag_texto(rn, sizeof rn);
+    if (nr) {
+        snprintf(rt, sizeof rt, "Reinícios inesperados: %d", nr);
+        lv_obj_t *cr = cartao(lista, 0, 0, 760, 176);
+        lv_obj_t *r1 = rotulo(cr, &gb_font_24, COR_TEXTO, rt);
+        lv_obj_align(r1, LV_ALIGN_TOP_LEFT, 0, 0);
+        lv_obj_t *r2 = rotulo(cr, &gb_font_18, COR_FRACO, rn);
+        lv_obj_set_width(r2, 720);
+        lv_label_set_long_mode(r2, LV_LABEL_LONG_CLIP);
+        lv_obj_align(r2, LV_ALIGN_TOP_LEFT, 0, 34);
+    }
 
     // sobre
     char sobre[96];

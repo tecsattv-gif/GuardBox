@@ -20,12 +20,12 @@
 #include "audio.h"
 #include "taco.h"
 #include "ponte.h"
-#include "clima.h"
+#include "diag.h"
 #include "radar.h"
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.8.33"
+#define GUARDBOX_VERSION "0.8.34"
 
 // diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
 // está. Se a tela travar, a última linha mostra onde.
@@ -62,6 +62,7 @@ void app_main(void)
     }
 
     config_carregar();
+    diag_iniciar();    // porque reiniciou da última vez
 
     // tela
     if (board_p4_display_init() != ESP_OK) {
@@ -98,7 +99,6 @@ void app_main(void)
     board_p4_boot_step = "wifi";
     wifi_iniciar();
     ota_iniciar(GUARDBOX_VERSION);
-    clima_iniciar();   // temperatura ao lado do relógio
 
     // cartão SD: depois do Wi-Fi, que inicia o controlador SDMMC partilhado
     // (o Wi-Fi usa o slot 1, o cartão o slot 0 - como no exemplo da Espressif)
@@ -112,6 +112,7 @@ void app_main(void)
     while (true) {
         gps_data_t g;
         gps_get(&g);
+        diag_passo(g.last_update_us && g.year > 2000 ? gps_utc(&g) : 0);   // só aqui: antes o GPS ainda não existe
         if (g.last_update_us == 0) {
             ESP_LOGW(TAG, "Sem dados do GPS - verificar o cabo no conector INPUT");
         } else {

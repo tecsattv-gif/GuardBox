@@ -12,8 +12,6 @@
 #include "cJSON.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "freertos/FreeRTOS.h"
-#include "freertos/task.h"
 
 #include "gps.h"
 #include "net.h"
@@ -55,10 +53,13 @@ static bool e_hora(int64_t us, double lat, double lon)
     return us - s_ult_ok >= MIN_ENTRE && gps_distance_m(s_lat, s_lon, lat, lon) >= ANDOU_M;
 }
 
-static void passo(void)
+// chamada de 5 em 5 s pela tarefa de rede do SpeedGuard: assim nunca há duas ligações
+// seguras ao mesmo tempo por causa disto, nem mais uma tarefa a ocupar memória interna
+void clima_passo(void)
 {
     // só pelo Wi-Fi da placa: a ponte tem pouca memória. E nunca durante uma atualização
-    if (!wifi_proprio_ligado() || ota_estado() == OTA_A_DESCARREGAR || ota_estado() == OTA_PRONTA) return;
+    if (!wifi_proprio_ligado() || ota_estado() == OTA_A_DESCARREGAR || ota_estado() == OTA_PRONTA ||
+        ota_estado() == OTA_A_VERIFICAR) return;
     gps_data_t g;
     gps_get(&g);
     int64_t us = esp_timer_get_time();
@@ -80,17 +81,6 @@ static void passo(void)
     } else ESP_LOGW(TAG, "sem temperatura (%d)", st);
     free(b);
 }
-
-static void tarefa(void *arg)
-{
-    (void)arg;
-    while (true) {
-        vTaskDelay(pdMS_TO_TICKS(5000));
-        passo();
-    }
-}
-
-void clima_iniciar(void) { xTaskCreate(tarefa, "clima", 8192, NULL, 2, NULL); }
 
 bool clima_temp(int *graus)
 {
