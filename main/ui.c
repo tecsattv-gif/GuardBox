@@ -10,6 +10,7 @@
 #include "esp_timer.h"
 #include "gps.h"
 #include "config.h"
+#include "fuso.h"
 #include "board_p4.h"
 #include "wifi.h"
 #include "ota.h"
@@ -120,15 +121,6 @@ static int dia_semana(int y, int m, int d)   // 0 = domingo
     if (m < 3) y -= 1;
     return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
 }
-static bool verao_europeu(const gps_data_t *g)
-{
-    if (g->month < 3 || g->month > 10) return false;
-    if (g->month > 3 && g->month < 10) return true;
-    // último domingo do mês, às 01:00 UTC
-    int ultimo = 31 - dia_semana(g->year, g->month, 31);
-    bool depois = (g->day > ultimo) || (g->day == ultimo && g->hour >= 1);
-    return g->month == 3 ? depois : !depois;
-}
 
 // altura do sol em graus (aprox. NOAA, erro < 1°) para lat/lon e hora UTC
 static double sol_altura(double lat, double lon, int64_t utc)
@@ -226,9 +218,7 @@ static void atualizar_painel(lv_timer_t *t)
 
     // hora
     if (!sem_dados && g.year > 2000) {
-        static const int desvio[] = {0, 1, 2, -3};   // Portugal/UK, Europa Central, Europa Leste, Brasil
-        int verao = (g_cfg.fuso <= 2 && verao_europeu(&g)) ? 1 : 0;   // o Brasil não tem horário de verão
-        int h = ((g.hour + desvio[g_cfg.fuso] + verao) % 24 + 24) % 24;
+        int h = (int)((config_hora_local(gps_utc(&g)) / 3600) % 24);
         snprintf(buf, sizeof buf, "%02d:%02u", h, g.min);
         lv_label_set_text(s_hora, buf);
         s_hora_local = h;
@@ -472,11 +462,39 @@ static void noite_cb(lv_event_t *e)
 typedef void (*acao_t)(void);
 static void confirmar(const char *titulo, const char *texto, acao_t acao);
 static lv_obj_t *s_fuso_bm;
-static int s_fuso_novo;
+static int s_fuso_novo;   // botão: 0 = automático, 1.. = fuso + 1
+static int fuso_botao(void) { return g_cfg.fuso_auto || g_cfg.fuso > FUSO_BRASIL ? 0 : g_cfg.fuso + 1; }
+
+static void fuso_aplicar(int bot)
+{
+    g_cfg.fuso_auto = bot == 0;
+    if (bot > 0) taco_mudar_fuso(bot - 1);
+    else {
+        if (fuso_brasil(g_cfg.fuso)) taco_mudar_fuso(1);   // até haver GPS
+        fuso_auto_reiniciar();
+    }
+    config_guardar();
+}
+
+// segue o país pelo GPS (chamado de 2 em 2 vezes por segundo, faz as contas de 5 em 5 s)
+static void fuso_automatico(void)
+{
+    static int64_t ult = 0;
+    int64_t us = esp_timer_get_time();
+    if (!g_cfg.fuso_auto || us - ult < 5000000) return;
+    gps_data_t g;
+    gps_get(&g);
+    if (!g.valid || us - g.last_update_us > 3000000 || (g.lat == 0 && g.lon == 0)) return;
+    ult = us;
+    int f = fuso_auto_passo(g_cfg.fuso, g.lat, g.lon, us / 1000000);
+    if (f < 0) return;
+    taco_mudar_fuso(f);
+    config_guardar();
+}
+
 static void fuso_sim(void)
 {
-    taco_mudar_fuso(s_fuso_novo);
-    config_guardar();
+    fuso_aplicar(s_fuso_novo);
     lv_btnmatrix_set_btn_ctrl(s_fuso_bm, s_fuso_novo, LV_BTNMATRIX_CTRL_CHECKED);
     s_circ_modo = -1;   // o círculo do descanso muda (o Brasil não tem o corte das 9 h)
 }
@@ -485,19 +503,19 @@ static void fuso_muda(lv_event_t *e)
 {
     lv_obj_t *bm = lv_event_get_target(e);
     uint16_t id = lv_btnmatrix_get_selected_btn(bm);
-    if (id > 3 || id == g_cfg.fuso) return;
-    if (fuso_brasil(id) != fuso_brasil(g_cfg.fuso)) {
+    if (id > 4 || id == fuso_botao()) return;
+    bool para_br = id > 0 && fuso_brasil(id - 1);
+    if (para_br != fuso_brasil(g_cfg.fuso)) {
         // muda também as regras: só depois de confirmar (até lá fica marcado o atual)
-        lv_btnmatrix_set_btn_ctrl(bm, g_cfg.fuso, LV_BTNMATRIX_CTRL_CHECKED);
+        lv_btnmatrix_set_btn_ctrl(bm, fuso_botao(), LV_BTNMATRIX_CTRL_CHECKED);
         s_fuso_bm = bm;
         s_fuso_novo = id;
-        confirmar(fuso_brasil(id) ? "Regras do Brasil" : "Regras da Europa",
-                  fuso_brasil(id) ? "Mudar a hora e as regras para o Brasil?\n5h30 de direção, pausa de 30 min,\njornada 8 h + 2 h, descanso de 11 h."
+        confirmar(para_br ? "Regras do Brasil" : "Regras da Europa",
+                  para_br ? "Mudar a hora e as regras para o Brasil?\n5h30 de direção, pausa de 30 min,\njornada 8 h + 2 h, descanso de 11 h."
                                   : "Mudar a hora e as regras para a Europa?\n4h30 de condução, pausa de 45 min,\n9 h ou 10 h por dia.", fuso_sim);
         return;
     }
-    g_cfg.fuso = id;
-    config_guardar();
+    fuso_aplicar(id);
 }
 
 static void ir_para(lv_obj_t *tela, bool frente)
@@ -776,16 +794,16 @@ static void criar_config(void)
     lv_label_set_text(s_cfg_bri_n, b);
 
     // 4) fuso
-    lv_obj_t *c4 = linha(lista, 160, "Fuso horário", NULL);
+    lv_obj_t *c4 = linha(lista, 226, "Fuso horário", NULL);
     lv_obj_t *t4 = lv_obj_get_child(c4, 0);
     lv_obj_align(t4, LV_ALIGN_TOP_LEFT, 0, 0);
-    static const char *fusos[] = {"Portugal / UK", "Europa Central", "\n", "Europa Leste", "Brasil", ""};
+    static const char *fusos[] = {"Automático (GPS)", "\n", "Portugal / UK", "Europa Central", "\n", "Europa Leste", "Brasil", ""};
     lv_obj_t *bm = lv_btnmatrix_create(c4);
     lv_btnmatrix_set_map(bm, fusos);
     lv_btnmatrix_set_btn_ctrl_all(bm, LV_BTNMATRIX_CTRL_CHECKABLE);
     lv_btnmatrix_set_one_checked(bm, true);
-    lv_btnmatrix_set_btn_ctrl(bm, g_cfg.fuso, LV_BTNMATRIX_CTRL_CHECKED);
-    lv_obj_set_size(bm, 470, 124);
+    lv_btnmatrix_set_btn_ctrl(bm, fuso_botao(), LV_BTNMATRIX_CTRL_CHECKED);
+    lv_obj_set_size(bm, 470, 190);
     lv_obj_align(bm, LV_ALIGN_RIGHT_MID, 0, 0);
     lv_obj_set_style_bg_opa(bm, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(bm, 0, 0);
@@ -799,7 +817,7 @@ static void criar_config(void)
     lv_obj_set_style_radius(bm, 12, LV_PART_ITEMS);
     lv_obj_set_style_border_width(bm, 0, LV_PART_ITEMS);
     lv_obj_add_event_cb(bm, fuso_muda, LV_EVENT_VALUE_CHANGED, NULL);
-    lv_obj_t *d4 = rotulo(c4, &gb_font_18, COR_FRACO, "Brasil: muda também as\nregras de direção e\ndescanso");
+    lv_obj_t *d4 = rotulo(c4, &gb_font_18, COR_FRACO, "Automático: muda ao\npassar de país, com o\nhorário de verão.\nBrasil: muda também as\nregras de direção e\ndescanso");
     lv_obj_align(d4, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
     // 5) Wi-Fi
@@ -1119,6 +1137,10 @@ static void abrir_taco(lv_event_t *e)  { (void)e; ir_para(s_taco, true); }
 static void abrir_radar(lv_event_t *e) { (void)e; ir_para(s_radar, true); }
 static void voltar_radar(lv_event_t *e) { (void)e; ir_para(s_radar, false); }
 
+// A condução arredonda para o minuto de cima, como o tacógrafo, e o que falta para o de baixo:
+// assim os dois somam sempre 4h30 (5h30 no Brasil) e nunca mostra mais tempo do que há.
+static int32_t minuto_cima(int32_t seg) { return (seg + 59) / 60 * 60; }
+
 // rodapé do painel: condução desde a última pausa, na cor da condução, a encher até às
 // 4h30 (Brasil: 5h30); passado o limite fica vermelha. Só com a jornada aberta.
 static void criar_rodape(void)
@@ -1157,10 +1179,10 @@ static void atualizar_rodape(const taco_info_t *t)
     char b[48], x[16];
     bool passou = t->cond_cont >= t->lim_cont;
     lv_color_t cor = passou ? COR_VERMELHO : ativ_cor(TACO_CONDUCAO);
-    fmt_hm(x, sizeof x, t->cond_cont);
+    fmt_hm(x, sizeof x, minuto_cima(t->cond_cont));
     snprintf(b, sizeof b, "Condução %s", x);
     lv_label_set_text(s_rod_txt, b);
-    fmt_hm(x, sizeof x, passou ? t->cond_cont - t->lim_cont : t->falta_pausa);
+    fmt_hm(x, sizeof x, passou ? minuto_cima(t->cond_cont - t->lim_cont) : t->falta_pausa);
     snprintf(b, sizeof b, passou ? "passou %s" : "faltam %s", x);
     lv_label_set_text(s_rod_falta, b);
     lv_obj_set_style_text_color(s_rod_falta, passou ? COR_VERMELHO : COR_TEXTO, 0);
@@ -1935,7 +1957,7 @@ static void atualizar_taco_tela(const taco_info_t *t)
              x, (int)(t->lim_dia / 3600), y, t->aberta ? z : "–");
     lv_label_set_text(s_tg_pode_sub, b);
 
-    fmt_hm(x, sizeof x, t->cond_cont);
+    fmt_hm(x, sizeof x, minuto_cima(t->cond_cont));
     lv_label_set_text(s_tg_cont, x);
     bar_val(s_tg_cont_bar, t->cond_cont, t->lim_cont, COR_DESTAQUE);
     if (t->brasil && t->cond_cont > 0 && t->pz_falta < 30 * 60)
@@ -2506,6 +2528,7 @@ static void atualizar_extra(lv_timer_t *tm)
         }
     }
     if (ativa == s_taco) atualizar_taco_tela(&t);
+    fuso_automatico();
     atualizar_circulo(&t);
     atualizar_rodape(&t);
 

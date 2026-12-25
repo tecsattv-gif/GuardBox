@@ -334,6 +334,8 @@ static int32_t semana_de(int64_t utc)   // semana que começa à segunda-feira 0
 static void verificar_semana(int64_t agora)
 {
     int32_t w = semana_de(agora);
+    // passar de fuso no domingo à noite pode voltar à semana anterior: não é semana nova
+    if (w == s.semana - 1) return;
     if (w != s.semana) {
         s.semana = w;
         s.ext_usadas = 0;

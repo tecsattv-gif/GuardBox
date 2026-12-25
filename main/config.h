@@ -13,13 +13,16 @@ typedef struct {
     int comunidade;   // 1 = partilhar reportes e parks com o SpeedGuard (Firebase)
     int brilho_noite; // brilho do ecrã à noite em % (5..100), por omissão 30
     int noite_auto;   // 1 = brilho automático pelo sol (sem GPS: 20h–7h)
-    int fuso;         // 0 = Portugal/Reino Unido (UTC+0), 1 = Europa Central (UTC+1), 2 = Europa de Leste (UTC+2), 3 = Brasil (UTC-3)
+    int fuso;         // 0 = Portugal/Reino Unido (UTC+0), 1 = Europa Central (UTC+1), 2 = Europa de Leste (UTC+2), 3 = Brasil (UTC-3);
+                      // só pelo automático: 4 = UTC+3 (Turquia, Bielorrússia, Moscovo), 5 = Islândia, 6 = Kaliningrado
+    int fuso_auto;    // 1 = o fuso segue o país onde está, pelo GPS (só Europa)
 } config_t;
 
 enum { AVISO_VOZ = 0, AVISO_BIPE = 1, AVISO_MUDO = 2 };
 
 // Escolher Brasil muda também as regras de condução e descanso (Lei 13.103/2015)
 #define FUSO_BRASIL 3
+#define FUSO_MAX 6
 static inline bool fuso_brasil(int f) { return f == FUSO_BRASIL; }
 
 extern config_t g_cfg;
