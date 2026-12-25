@@ -14,6 +14,7 @@
 #include "board_p4.h"
 #include "wifi.h"
 #include "ota.h"
+#include "clima.h"
 #include "audio.h"
 #include "taco.h"
 #include "radar.h"
@@ -108,7 +109,7 @@ static int s_circ_modo = 0;                  // 0 velocidade, 1 pausa, 2 descans
 static lv_obj_t *s_ds_c9, *s_ds_l9, *s_ds_l11;
 static void fmt_hora(char *b, size_t n, int64_t utc);
 LV_FONT_DECLARE(gb_font_tempo);
-static lv_obj_t *s_data;
+static lv_obj_t *s_data, *s_temp;
 static lv_obj_t *s_arco, *s_vel, *s_kmh, *s_hora, *s_sats, *s_sats_txt, *s_net, *s_bt;
 static lv_obj_t *s_estado, *s_hdop, *s_pos, *s_aviso, *s_aviso_txt, *s_aviso_num;
 static lv_obj_t *s_lim_valor;
@@ -234,6 +235,10 @@ static void atualizar_painel(lv_timer_t *t)
         snprintf(buf, sizeof buf, "%02d/%02d/%02d", dia, mes, ano % 100);
         lv_label_set_text(s_data, buf);
     }
+    int graus;
+    if (clima_temp(&graus)) snprintf(buf, sizeof buf, "%d°C", graus);
+    else buf[0] = 0;
+    if (strcmp(buf, lv_label_get_text(s_temp))) lv_label_set_text(s_temp, buf);
     if (g.valid && !sem_dados && (g.lat != 0 || g.lon != 0)) {
         s_pos_ok = true;
         s_pos_lat = g.lat;
@@ -836,7 +841,7 @@ static void criar_config(void)
 
     // sobre
     char sobre[96];
-    snprintf(sobre, sizeof sobre, "GuardBox %s  •  Luiz Alberto Cardoso", s_versao);
+    snprintf(sobre, sizeof sobre, "GuardBox %s  •  Luiz Alberto Cardoso  •  Tempo: Open-Meteo.com", s_versao);
     lv_obj_t *so = rotulo(lista, &gb_font_18, COR_FRACO, sobre);
     (void)so;
 
@@ -979,6 +984,8 @@ static void criar_painel(void)
     lv_obj_align(s_hora, LV_ALIGN_TOP_MID, -110, 8);
     s_data = rotulo(s_painel, &gb_font_24, COR_FRACO, "");
     lv_obj_align(s_data, LV_ALIGN_TOP_LEFT, 356, 19);   // à direita do relógio
+    s_temp = rotulo(s_painel, &gb_font_24, COR_TEXTO, "");   // temperatura no local (clima.c)
+    lv_obj_align(s_temp, LV_ALIGN_TOP_LEFT, 484, 19);
     // internet: verde = ligado, amarelo = a ligar, cinzento apagado = sem internet
     s_net = rotulo(s_painel, &lv_font_montserrat_20, COR_FRACO, LV_SYMBOL_WIFI);
     lv_obj_align(s_net, LV_ALIGN_TOP_RIGHT, -140, 18);

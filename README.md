@@ -139,6 +139,11 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.8.33** – **temperatura ao lado do relógio.** À direita da data aparece a temperatura do ar no local, em °C.
+  - A placa não tem sensor: a temperatura vem do serviço gratuito [Open-Meteo](https://open-meteo.com/) (dados CC BY 4.0, uso não comercial, sem chave), pelo Wi-Fi da própria placa. Para isso é enviada a posição do GPS arredondada a cerca de 1 km.
+  - Atualiza de 10 em 10 minutos, ou mais cedo se o caminhão andou 15 km. Aparece cerca de 1 minuto depois de ligar, com GPS e internet; sem dados novos há 40 minutos, desaparece.
+  - É a temperatura do ar prevista para a zona, **não a do asfalto**: não serve para saber se há gelo na estrada.
+  - Teste no computador: `tools/teste_clima.sh`.
 - **v0.8.32** – **desligar e ligar a placa em andamento já não cria pausas de 0 min.** Se o GuardBox se desligar durante a condução e voltar em até 5 minutos com o caminhão já a andar (15 km/h ou mais), esse tempo conta como condução e a jornada segue sem corte. Se voltar parado, ou passados mais de 5 minutos, conta como pausa, como antes. Os quilómetros feitos com a placa desligada não entram no total. As jornadas já gravadas não mudam.
 - **v0.8.31** – **a atualização não atrapalha a condução.** Só a atualização fica travada em andamento; todas as outras funções continuam como estavam.
   - A caixa **Atualizar** sai do ecrã quando o caminhão arranca e volta na paragem seguinte. Se arrancar a meio da descarga, ela continua por trás, sem tapar o velocímetro (o progresso vê-se em Configurações).
