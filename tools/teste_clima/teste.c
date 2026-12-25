@@ -30,5 +30,8 @@ int main(void)
     ota = OTA_A_VERIFICAR; corre(900); assert(n == k);
     ota = OTA_EM_DIA; wifi = false; corre(900); assert(n == k); wifi = true; gps = false; corre(900); assert(n == k);
     gps = true; corre(5); assert(clima_temp(&t) && t == 21);
+    char b[80]; clima_texto(b, sizeof b); assert(strstr(b, "21°C"));
+    wifi = false; clima_texto(b, sizeof b); assert(strstr(b, "21°C")); us += 2500 * SEG; clima_texto(b, sizeof b); assert(strstr(b, "Sem Wi-Fi"));
+    wifi = true; st = -1; corre(10); clima_texto(b, sizeof b); assert(strstr(b, "Sem resposta")); st = 429; corre(125); clima_texto(b, sizeof b); assert(strstr(b, "429"));
     puts("tudo certo"); return 0;
 }

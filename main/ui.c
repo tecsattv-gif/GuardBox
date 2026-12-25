@@ -398,7 +398,7 @@ static lv_obj_t *info(lv_obj_t *pai, int y, const char *titulo, lv_obj_t **valor
 
 // ---------------------------------------------------------------- configurações
 static lv_obj_t *s_config, *s_wifi_tela, *s_senha_tela;
-static lv_obj_t *s_cfg_lim, *s_cfg_cont, *s_cfg_bri, *s_cfg_wifi, *s_cfg_ota;
+static lv_obj_t *s_cfg_lim, *s_cfg_cont, *s_cfg_bri, *s_cfg_wifi, *s_cfg_ota, *s_cfg_temp;
 static lv_obj_t *s_wf_estado, *s_wf_diag, *s_wf_lista, *s_senha_tit, *s_senha_ta;
 static char s_rede_escolhida[33];
 
@@ -832,6 +832,9 @@ static void criar_config(void)
     lv_obj_t *bw = botao(c5, &gb_font_24, "Redes", 150, 60, wifi_ver_lista);
     lv_obj_align(bw, LV_ALIGN_RIGHT_MID, 0, 0);
 
+    lv_obj_t *ct = linha(lista, 92, "Temperatura no local", " ");
+    s_cfg_temp = lv_obj_get_child(ct, 1);
+
     // 6) atualizações
     lv_obj_t *c6 = linha(lista, 92, "Atualização automática", " ");
     s_cfg_ota = lv_obj_get_child(c6, 1);
@@ -946,6 +949,9 @@ static void atualizar_estados(lv_timer_t *t)
         default:                snprintf(b, sizeof b, w == WIFI_LIGADO ? "Versão %s" : "Precisa de Wi-Fi (versão %s)", s_versao); break;
     }
     lv_label_set_text(s_cfg_ota, b);
+    char tt[80];
+    clima_texto(tt, sizeof tt);
+    lv_label_set_text(s_cfg_temp, tt);
 
     // caixa da atualização: só com o camião parado. Ao arrancar sai da frente (a descarga
     // continua) e volta na paragem seguinte.

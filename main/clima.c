@@ -32,6 +32,7 @@ static volatile int s_graus = 0;
 static volatile uint32_t s_quando_s = 0;   // segundos desde o arranque (0 = nunca)
 static int64_t s_ult_ok = 0, s_ult_tent = 0;
 static double s_lat, s_lon;
+static volatile int s_http = 0;            // última resposta (0 = ainda não pediu)
 
 static bool ler_temp(const char *txt, int *graus)
 {
@@ -72,7 +73,9 @@ void clima_passo(void)
     char *b = NULL;
     int graus = 0;
     int st = net_http("GET", url, NULL, &b, NULL, 16 * 1024);
-    if (st == 200 && b && ler_temp(b, &graus)) {
+    bool ok = st == 200 && b && ler_temp(b, &graus);
+    s_http = ok ? 200 : st == 200 ? -2 : st;
+    if (ok) {
         s_ult_ok = us;
         s_lat = g.lat;
         s_lon = g.lon;
@@ -88,4 +91,21 @@ bool clima_temp(int *graus)
     if (!q || esp_timer_get_time() - q * SEG > VALIDADE) return false;
     *graus = s_graus;
     return true;
+}
+
+// para as Configurações: a temperatura ou porque não há
+void clima_texto(char *b, size_t n)
+{
+    int t;
+    int64_t us = esp_timer_get_time();
+    gps_data_t g;
+    gps_get(&g);
+    bool ha = clima_temp(&t);
+    if (ha && s_http == 200) snprintf(b, n, "%d°C  •  há %u min", t, (unsigned)((us / SEG - s_quando_s) / 60));
+    else if (!wifi_proprio_ligado()) snprintf(b, n, "Sem Wi-Fi: ligue o hotspot do telefone");
+    else if (!g.valid || us - g.last_update_us > 3 * SEG) snprintf(b, n, "À espera do GPS");
+    else if (s_http == 0) snprintf(b, n, "A pedir…");
+    else if (s_http == -2) snprintf(b, n, "O serviço respondeu sem temperatura");
+    else if (s_http > 0) snprintf(b, n, "O serviço respondeu com erro %d", s_http);
+    else snprintf(b, n, "Sem resposta da internet: tenta de 2 em 2 min");
 }
