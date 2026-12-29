@@ -52,3 +52,11 @@ CONFIG_LV_USE_MSGBOX=y
 # ligações seguras (TLS) na PSRAM: na memória interna, várias ao mesmo tempo deixavam o
 # Wi-Fi (ESP-Hosted) sem espaço, e ele reinicia a placa quando isso acontece
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# rádio pela internet (pasta main/radio)
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=4096
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
+CONFIG_LV_USE_QRCODE=y

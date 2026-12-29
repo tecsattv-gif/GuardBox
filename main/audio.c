@@ -14,8 +14,10 @@
 #include "driver/i2s_std.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 
 #include "board_p4.h"
@@ -40,6 +42,11 @@ static i2s_chan_handle_t s_tx;
 static QueueHandle_t s_fila;
 static int s_taxa = 0;
 static bool s_ok = false;
+static SemaphoreHandle_t s_saida;          // quem está a escrever no I2S: um aviso ou a música
+static volatile bool s_avisando;
+static volatile int64_t s_musica;          // último bloco de música no alto-falante (us)
+static bool s_amp;
+static audio_copia_t s_copia;
 static char s_vozes[96] = "";   // pasta das vozes no cartão ("" = nenhuma)
 static int s_voz_pasta = -1;    // config.voz para a qual a pasta foi escolhida
 static bool s_voz_sd = false;   // havia cartão quando a pasta foi escolhida
@@ -101,6 +108,8 @@ static esp_err_t i2s_iniciar(int taxa)
 {
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     cc.auto_clear = true;
+    cc.dma_desc_num = 6;
+    cc.dma_frame_num = 480;   // 65 ms: a música não falha e o aviso não se atrasa
     esp_err_t e = i2s_new_channel(&cc, &s_tx, NULL);
     if (e != ESP_OK) return e;
     i2s_std_config_t sc = {
@@ -132,7 +141,7 @@ static void mudar_taxa(int taxa)
     s_taxa = taxa;
 }
 
-static void amp(bool on) { gpio_set_level(BOARD_P4_AMP_PA_EN, on ? 1 : 0); }
+static void amp(bool on) { s_amp = on; gpio_set_level(BOARD_P4_AMP_PA_EN, on ? 1 : 0); }
 
 // ------------------------------------------------------------ WAV
 typedef struct {
@@ -173,6 +182,7 @@ static void tocar_wav(const uint8_t *b, size_t len)
         ESP_LOGW(TAG, "WAV invalido (so PCM 16 bits)");
         return;
     }
+    if (s_copia) s_copia((const int16_t *)w.dados, w.n / (2 * w.canais), w.canais, w.taxa);
     mudar_taxa(w.taxa);
     int vol = g_cfg.volume;   // 0..100
     int32_t ganho = vol * vol * 65536 / 10000;   // curva mais natural
@@ -276,6 +286,9 @@ static void tarefa(void *arg)
         if (xQueueReceive(s_fila, &p, portMAX_DELAY) != pdTRUE) continue;
         if (g_cfg.aviso_modo == AVISO_MUDO || g_cfg.volume == 0) continue;
         if (s_voz_pasta != g_cfg.voz || s_voz_sd != sdcard_montado()) escolher_pasta();
+        // a música larga o I2S em poucos ms; se não largar em meio segundo, o aviso sai na mesma
+        s_avisando = true;
+        bool meu = xSemaphoreTake(s_saida, pdMS_TO_TICKS(500)) == pdTRUE;
         amp(true);
         bool falou = false;
         if (p.n > 0 && g_cfg.aviso_modo == AVISO_VOZ) {
@@ -285,8 +298,9 @@ static void tarefa(void *arg)
         // desliga o amplificador se não houver mais nada na fila (evita chiado)
         if (uxQueueMessagesWaiting(s_fila) == 0) {
             vTaskDelay(pdMS_TO_TICKS(150));
-            if (uxQueueMessagesWaiting(s_fila) == 0) amp(false);
+            if (uxQueueMessagesWaiting(s_fila) == 0) { amp(false); s_avisando = false; }
         }
+        if (meu) xSemaphoreGive(s_saida);
     }
 }
 
@@ -304,6 +318,7 @@ void audio_iniciar(void)
         return;
     }
     s_fila = xQueueCreate(8, sizeof(pedido_t));
+    s_saida = xSemaphoreCreateMutex();
     escolher_pasta();
     xTaskCreate(tarefa, "audio", 6144, NULL, 6, NULL);
     s_ok = true;
@@ -330,6 +345,36 @@ void audio_falar(const char *const *pedacos, int n)
 }
 
 void audio_falar1(const char *pedaco) { audio_falar(&pedaco, 1); }
+
+// ------------------------------------------------------------ música da rádio
+static void gastar(size_t q)   // o tempo que q quadros duram
+{
+    static int64_t fim;
+    int64_t a = esp_timer_get_time();
+    if (fim < a - 100000) fim = a;
+    fim += (int64_t)q * 1000000 / 44100;
+    if (fim > a + 1000) vTaskDelay(pdMS_TO_TICKS((fim - a) / 1000));
+}
+void audio_musica(const int16_t *lr, size_t q)
+{
+    if (!s_ok || !lr || s_avisando || xSemaphoreTake(s_saida, pdMS_TO_TICKS(50)) != pdTRUE) { gastar(q); return; }
+    if (!s_avisando) {
+        mudar_taxa(44100);
+        if (!s_amp) amp(true);
+        size_t esc;
+        i2s_channel_write(s_tx, lr, q * 4, &esc, pdMS_TO_TICKS(200));
+        s_musica = esp_timer_get_time();
+    }
+    xSemaphoreGive(s_saida);
+}
+void audio_musica_passo(void)
+{
+    if (!s_ok || !s_amp || s_avisando || esp_timer_get_time() - s_musica < 600000) return;
+    if (xSemaphoreTake(s_saida, 0) != pdTRUE) return;
+    if (!s_avisando) amp(false);
+    xSemaphoreGive(s_saida);
+}
+void audio_copiar_avisos(audio_copia_t f) { s_copia = f; }
 
 bool audio_tem_vozes(void) { return s_vozes[0] != 0; }
 const char *audio_pasta_vozes(void) { return s_vozes; }

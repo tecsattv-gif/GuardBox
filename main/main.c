@@ -22,10 +22,11 @@
 #include "ponte.h"
 #include "diag.h"
 #include "radar.h"
+#include "radio/comum.h"
 
 static const char *TAG = "guardbox";
 
-#define GUARDBOX_VERSION "0.8.34"
+#define GUARDBOX_VERSION "0.9.0"
 
 // diagnóstico: escreve no terminal USB, a cada 2 s, o passo em que o arranque
 // está. Se a tela travar, a última linha mostra onde.
@@ -81,7 +82,8 @@ void app_main(void)
     board_p4_boot_step = "gps";
     gps_start();
     taco_iniciar();
-    ponte_iniciar();   // ESP32 da ponte Bluetooth do tacógrafo
+    radionet_iniciar();   // rádio pela internet; diz também para que serve a ESP32 ligada aos fios
+    ponte_iniciar(!radionet_ok() || !radionet_esp_bluetooth());   // ESP32 da ponte antiga (só se for essa que lá está)
     ponte_auto_atualizar("v" GUARDBOX_VERSION);
 
     // SpeedGuard: radares, avisos e parks (antes das telas, que leem o estado)

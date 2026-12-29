@@ -30,7 +30,7 @@ typedef struct {
     bool protegida;
 } ponte_rede_t;
 
-void ponte_iniciar(void);
+void ponte_iniciar(bool com_fios);   // false = os fios são da rádio; só recebe o tacógrafo pelo telefone
 void ponte_info(ponte_info_t *out);
 void ponte_enviar_pin(const char *digitos);
 void ponte_esquecer(void);
