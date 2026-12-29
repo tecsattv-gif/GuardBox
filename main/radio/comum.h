@@ -7,6 +7,7 @@
 #include "nvs.h"
 
 // As definições da rádio têm uma NVS só delas (fim da partição "storage", ver cola.c): a do GuardBox é pequena para a lista.
+#define VERSAO "0.11.2"   // do motor da rádio (RadioNet); a do programa está em main.c
 #define NVS_RADIO "radio"
 #define nvs_open(espaco, modo, h) nvs_open_from_partition(NVS_RADIO, espaco, modo, h)
 
