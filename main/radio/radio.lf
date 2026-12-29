@@ -1,0 +1,19 @@
+# As variáveis da rádio ficam na PSRAM: a memória interna é do Wi-Fi e dos avisos.
+[scheme:radio_na_psram]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:radio_guardbox]
+archive: libmain.a
+entries:
+    radio (radio_na_psram)
+    dsp (radio_na_psram)
+    util (radio_na_psram)
+    lista (radio_na_psram)
+    busca (radio_na_psram)
+    nuvem (radio_na_psram)
+    ligacao (radio_na_psram)
+    controle (radio_na_psram)
+    mistura (radio_na_psram)
+    fio (radio_na_psram)

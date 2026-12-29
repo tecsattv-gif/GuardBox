@@ -1,6 +1,6 @@
 # GuardBox
 
-SpeedGuard (alerta de radares) + TacoGuard (horas do tacógrafo) num aparelho dedicado para o caminhão, com tela de 4.3" e GPS próprio. Não depende do celular.
+SpeedGuard (alerta de radares) + TacoGuard (horas do tacógrafo) + **rádio pela internet** num aparelho dedicado para o caminhão, com tela de 4.3" e GPS próprio. Não depende do celular.
 
 Autor: Luiz Alberto Cardoso — tecsattv@gmail.com
 
@@ -29,6 +29,24 @@ Confirmado pelo esquema da Guition: o conector de 4 pinos marcado **INPUT** (CN2
 TX da placa vai ao RX do GPS e vice-versa. A consola de testes fica no USB, por isso esta porta fica livre para o GPS.
 
 A antena vai colada no para-brisa, virada para cima, longe do canto da antena Wi-Fi da placa.
+
+## Rádio pela internet (desde a 0.9.0)
+
+O cartão **Rádio** do painel abre a rádio; o botão do cartão liga e para sem sair do painel. O motor é o do projeto [RadioNet](https://github.com/tecsattv-gif/radionet) (pasta `main/radio/`).
+
+- **Rádios:** as do app WebRádio, pelo **código da lista** (escreve-se na tela: Rádio > roda dentada > Código da lista). Favoritas, busca na internet por nome, estilo e país, guardar e apagar.
+- **Som:** no alto-falante da placa ou, com a ESP32 dos fios, por **Bluetooth** no rádio do caminhão (Pioneer). Equalizador de 5 bandas, um volume para cada saída.
+- **Controle pelo telefone ou computador**, na mesma rede: Rádio > roda dentada > Controle pelo telefone.
+- **Avisos dos radares e do tacógrafo:** saem **sempre** no alto-falante da placa. Com o Bluetooth ligado saem também lá, com a música mais baixa enquanto falam. No Bluetooth chegam um pouco depois. Se o rádio do caminhão estiver noutra fonte, ouvem-se só na placa.
+- **Internet:** só pelo Wi-Fi da própria placa. Enquanto baixa um programa novo do GuardBox, a música faz uma pausa.
+
+**Proteção:** a rádio corre à parte e com a memória grande (PSRAM). Começa desligada e volta como estava. Se a placa reiniciar por erro duas vezes com a rádio ligada, a rádio fica parada e o painel diz porquê; radares e tacógrafo continuam.
+
+**Memória:** as definições da rádio ficam nos últimos 256 KB da partição `storage`, longe das jornadas do TacoGuard. A tabela de partições é a mesma, por isso a atualização pela internet serve.
+
+### ESP32 dos fios
+
+A mesma ESP32-WROOM-32D da ponte, com **os mesmos fios**, passa a levar o som ao Bluetooth. Precisa do programa da **plaquinha** do RadioNet (`atualizacao/plaquinha.bin`, 0.5.0 ou mais nova), gravado uma vez por USB. Os dados do tacógrafo já vêm do app TacoGuard do telefone pelo Wi-Fi e não dependem dela. Quem quiser a ponte antiga escolhe-a em Rádio > roda dentada > ESP32 dos fios > Mudar.
 
 ## Ponte para o tacógrafo (VDO DTCO)
 
@@ -139,6 +157,7 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.9.0** – **rádio pela internet** com lista do app, favoritas, busca, equalizador, Bluetooth e controle pelo telefone (ver acima). Os cartões do painel ficaram mais baixos para caber o da rádio. As telas e a mistura do som com os avisos foram testadas no computador; na placa ainda não.
 - **v0.8.34** – **reinícios inesperados.** Na 0.8.33 a placa reiniciou sozinha duas vezes numa viagem. A causa ainda não está confirmada; esta versão tira o suspeito mais provável e passa a registar o motivo.
   - **Mais memória interna livre:** as ligações seguras à internet passam para a PSRAM e a temperatura deixa de ter tarefa própria. A biblioteca do Wi-Fi (ESP-Hosted) reinicia a placa quando fica sem memória interna ou perde a comunicação com o ESP32-C6.
   - **Temperatura no local** nas Configurações: mostra o valor ou o motivo de não haver (sem Wi-Fi, sem GPS, sem resposta).
