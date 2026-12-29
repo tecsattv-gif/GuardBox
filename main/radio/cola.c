@@ -2,6 +2,8 @@
 #include "comum.h"
 #include "../audio.h"
 #include "../wifi.h"
+#include "../ota.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_partition.h"
 #include "esp_system.h"
@@ -66,6 +68,12 @@ static void passo(void *x)
         g_wifi = wifi_proprio_ligado();
         controle_passo();
         audio_musica_passo();
+        // o programa novo do GuardBox tem a internet só para ele; a música volta a seguir
+        static bool pausa;
+        bool baixa = ota_estado() == OTA_A_DESCARREGAR;
+        if (baixa && !pausa && radio_a_tocar()) { pausa = true; radio_tocar(false); }
+        else if (!baixa && pausa) { pausa = false; radio_tocar(true); }
+        if (pausa) continue;
         int t = radio_a_tocar();
         if (t != era) { era = t; bem = 0; num_gravar("liga", t); if (t) s_sozinha = false; }
         if (t && bem < 6000 && ++bem == 6000) num_gravar("quedas", 0);   // 10 minutos a tocar sem problema
@@ -83,6 +91,7 @@ static void servico(void *x)
 
 void radionet_iniciar(void)
 {
+    if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) < 4 * 1024 * 1024) { ESP_LOGE(TAG, "pouca memória: a rádio fica desligada"); return; }
     if (!abrir_nvs()) { ESP_LOGE(TAG, "sem lugar para as definições: a rádio fica desligada"); return; }
     s_ok = true;
     s_bt = num_ler("espbt", 1) != 0;

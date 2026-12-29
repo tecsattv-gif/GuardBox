@@ -14,12 +14,12 @@
 static int16_t *s_av;
 static volatile uint32_t s_e, s_l; // só a tarefa do som dos avisos escreve em s_e; s_l muda com o cadeado
 static SemaphoreHandle_t s_mx;
-static volatile int64_t s_ult;     // último bloco mandado (us)
+static volatile int64_t s_ult;     // último bloco de música (us)
 
 // da tarefa de audio.c: guarda e volta logo, nunca espera
 void mist_aviso(const int16_t *s, size_t n, int canais, int taxa)
 {
-    if (!s_av || !lig_ativa() || taxa < 8000 || !n) return;
+    if (!s_av || !lig_pronta() || taxa < 8000 || !n) return;
     uint32_t passo = ((uint64_t)taxa << 16) / 44100, e = s_e;
     for (uint64_t p = 0; (p >> 16) + 1 < n; p += passo) {
         if (e - s_l >= AV_N) break;
@@ -30,7 +30,7 @@ void mist_aviso(const int16_t *s, size_t n, int canais, int taxa)
     s_e = e;
 }
 
-void mist_bloco(int16_t *pcm)
+static void bloco(int16_t *pcm, bool musica)
 {
     static float g = 1;            // a música desce a 1/4 enquanto há aviso e mais 0,3 s
     static int resto;
@@ -49,11 +49,12 @@ void mist_bloco(int16_t *pcm)
         }
     }
     s_l = l;
-    s_ult = esp_timer_get_time();
+    if (musica) s_ult = esp_timer_get_time();
     bool foi = lig_bloco(pcm);
-    if (!foi && !lig_ativa()) s_l = s_e;   // o Bluetooth caiu: um aviso velho não sai mais tarde
+    if (!foi && !lig_pronta()) s_l = s_e;   // o Bluetooth caiu: um aviso velho não sai mais tarde
     xSemaphoreGive(s_mx);
 }
+void mist_bloco(int16_t *pcm) { bloco(pcm, true); }
 
 // com a rádio parada ninguém manda blocos: aqui manda-se só o aviso
 static void tarefa(void *x)
@@ -62,12 +63,12 @@ static void tarefa(void *x)
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(20));
         if (s_l == s_e) continue;
-        if (!lig_ativa()) { xSemaphoreTake(s_mx, portMAX_DELAY); s_l = s_e; xSemaphoreGive(s_mx); continue; }
+        if (!lig_pronta()) { xSemaphoreTake(s_mx, portMAX_DELAY); s_l = s_e; xSemaphoreGive(s_mx); continue; }
         if (esp_timer_get_time() - s_ult < 150000) continue;
-        for (int cauda = 40; cauda > 0 && lig_ativa() ;) {
+        for (int cauda = 40; cauda > 0 && lig_pronta() && esp_timer_get_time() - s_ult > 150000; ) {
             if (s_l == s_e) cauda--;
             memset(b, 0, sizeof b);
-            mist_bloco(b);
+            bloco(b, false);
         }
     }
 }

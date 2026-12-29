@@ -90,7 +90,8 @@ void radio_volume_guardar(void);
 void lig_iniciar(void);
 bool lig_ha(void);                 // a plaquinha responde
 bool lig_bluetooth(void);          // e está ligada ao Pioneer
-bool lig_ativa(void);              // e o som vai para lá
+bool lig_pronta(void);             // pode receber som (mesmo que a música esteja no alto-falante)
+bool lig_ativa(void);              // e a música vai para lá
 bool lig_bloco(const int16_t *pcm);
 const char *lig_nome(void);
 int  lig_gnd(void);                // 17 ou 18: esse fio está encostado ao GND

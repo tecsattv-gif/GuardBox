@@ -39,7 +39,8 @@ static volatile int s_ped_n;           // tamanho; 0 = nenhuma
 static uint8_t s_ped_num;
 
 bool lig_ha(void) { return s_viu && esp_timer_get_time() - s_viu < 500000; }
-bool lig_ativa(void) { return lig_ha() && (s_est.flags & 3) == 3 && s_saida != 1; }
+bool lig_pronta(void) { return lig_ha() && (s_est.flags & 3) == 3; }   // para os avisos: não olha à escolha da música
+bool lig_ativa(void) { return lig_pronta() && s_saida != 1; }
 bool lig_espera(void) { return s_saida == 2 && !lig_ativa(); }
 bool lig_bluetooth(void) { return lig_ha() && (s_est.flags & 1); }
 const char *lig_nome(void) { return s_nome; }
@@ -54,7 +55,7 @@ bool lig_bloco(const int16_t *pcm)
     static int64_t ult;
     int64_t t0 = esp_timer_get_time();
     while (true) {
-        if (!lig_ativa()) return false;
+        if (!lig_pronta()) return false;
         int64_t a = esp_timer_get_time();
         uint16_t voo = s_num - 1 - s_est.ultimo;
         if (!(s_est.flags & 4)) { if (a - ult > 15000) break; }
@@ -190,8 +191,10 @@ static void tarefa(void *x)
 {
     const uart_config_t c = {.baud_rate = FIO_BAUD, .data_bits = UART_DATA_8_BITS, .parity = UART_PARITY_DISABLE,
                              .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
-    ESP_ERROR_CHECK(uart_driver_install(PORTA, 1024, 4096, 0, NULL, 0));
-    ESP_ERROR_CHECK(uart_param_config(PORTA, &c));
+    if (uart_driver_install(PORTA, 1024, 4096, 0, NULL, 0) != ESP_OK || uart_param_config(PORTA, &c) != ESP_OK) {
+        ESP_LOGE(TAG, "a porta dos fios não abriu: a rádio fica sem Bluetooth");
+        vTaskDelete(NULL);
+    }
     uart_set_rx_timeout(PORTA, 2);
     static uint8_t b[128];
     int i = 0, baixo[2] = {0};

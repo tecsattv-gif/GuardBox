@@ -58,11 +58,11 @@ static void r_cartao(lv_obj_t *col, int y, int h)
     lv_obj_add_event_cb(c, r_abrir, LV_EVENT_CLICKED, NULL);
     s_pn_r_tit = rotulo(c, &gb_font_18, COR_FRACO, "Rádio");
     lv_obj_set_size(s_pn_r_tit, 180, 22);
-    lv_label_set_long_mode(s_pn_r_tit, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(s_pn_r_tit, LV_LABEL_LONG_CLIP);
     lv_obj_align(s_pn_r_tit, LV_ALIGN_TOP_LEFT, 0, 0);
     s_pn_r_val = rotulo(c, &gb_font_24, COR_TEXTO, radionet_ok() ? "Parada" : "Indisponível");
     lv_obj_set_size(s_pn_r_val, 180, 30);
-    lv_label_set_long_mode(s_pn_r_val, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(s_pn_r_val, LV_LABEL_LONG_CLIP);
     lv_obj_align(s_pn_r_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
     if (!radionet_ok()) return;
     lv_obj_t *b = botao(c, &rn_28, LV_SYMBOL_PLAY, 60, h - 16, r_ligar);
@@ -324,7 +324,7 @@ static void r_encher(int n, int atual)
         lv_obj_set_ext_click_area(b, 0);
         lv_obj_set_user_data(b, (void *)(intptr_t)i);
         lv_obj_t *l = lv_obj_get_child(b, 0);
-        lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
         lv_obj_set_size(l, 300, 30);
         lv_obj_align(l, LV_ALIGN_LEFT_MID, 14, 0);
         lv_obj_t *c = lv_obj_create(b);
@@ -411,11 +411,11 @@ static lv_obj_t *r_linha2(lv_obj_t *lista, const char *nome, const char *info, i
     lv_obj_set_ext_click_area(b, 0);
     lv_obj_set_user_data(b, (void *)(intptr_t)i);
     lv_obj_t *l = lv_obj_get_child(b, 0);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
     lv_obj_set_size(l, 352, 30);
     lv_obj_align(l, LV_ALIGN_TOP_LEFT, 14, 9);
     l = rotulo(b, &gb_font_18, COR_FRACO, info);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
     lv_obj_set_size(l, 352, 22);
     lv_obj_align(l, LV_ALIGN_BOTTOM_LEFT, 14, -8);
     return b;
@@ -858,7 +858,7 @@ static void r_atualizar(lv_timer_t *x)
     if (s_r_msg_ate && esp_timer_get_time() > s_r_msg_ate) s_r_msg_ate = 0;
     r_por(s_r_mus, s_r_msg_ate ? s_r_msg : e);
     lv_obj_set_style_text_color(s_r_mus, mau && !s_r_msg_ate ? COR_AMARELO : COR_DESTAQUE, 0);
-    int k = r.avulsa ? snprintf(t, sizeof t, "Achada na busca") : r.n ? snprintf(t, sizeof t, "%d de %d", r.idx + 1, r.n) : snprintf(t, sizeof t, "Rádio de teste");
+    int k = r.avulsa ? snprintf(t, sizeof t, "Achada") : r.n ? snprintf(t, sizeof t, "%d de %d", r.idx + 1, r.n) : snprintf(t, sizeof t, "Rádio de teste");
     if (r.est == R_TOCAR && r.hz) {
         k += snprintf(t + k, sizeof t - k, "  •  %s", r.formato);
         if (r.kbps) snprintf(t + k, sizeof t - k, " %d kbps", r.kbps);
