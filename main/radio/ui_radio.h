@@ -5,6 +5,7 @@
 #include "../lvgl_glue.h"
 #include <ctype.h>
 #include "esp_system.h"
+#include "esp_heap_caps.h"
 LV_FONT_DECLARE(rn_28);
 #define CORACAO "\xEF\x80\x84"
 #define COR_BOTAO lv_color_hex(0x2A323B)
@@ -22,7 +23,13 @@ static int64_t s_r_msg_ate;
 
 static void r_por(lv_obj_t *l, const char *t) { if (strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t); }
 static void r_avisar(const char *t) { snprintf(s_r_msg, sizeof s_r_msg, "%s", t); s_r_msg_ate = esp_timer_get_time() + 5000000; }
-static void r_abrir(lv_event_t *e)  { (void)e; if (radionet_ok()) ir_para(s_r_tela, true); }
+static void r_outra_vez(void) { radionet_outra_vez(); esp_restart(); }
+static void r_abrir(lv_event_t *e)
+{
+    (void)e;
+    if (radionet_ok()) ir_para(s_r_tela, true);
+    else if (radionet_segura()) confirmar("Rádio desligada", "A placa reiniciou por erro várias vezes\ne a rádio foi desligada.\nLigar outra vez? O aparelho reinicia.", r_outra_vez);
+}
 static void r_voltar(lv_event_t *e) { (void)e; ir_para(s_r_tela, false); }
 static void r_voltar_aj(lv_event_t *e) { (void)e; ir_para(s_r_aj_t, false); }
 static void r_voltar_lista(lv_event_t *e) { (void)e; ir_para(s_r_lista_t, false); }
@@ -60,7 +67,7 @@ static void r_cartao(lv_obj_t *col, int y, int h)
     lv_obj_set_size(s_pn_r_tit, 180, 22);
     lv_label_set_long_mode(s_pn_r_tit, LV_LABEL_LONG_CLIP);
     lv_obj_align(s_pn_r_tit, LV_ALIGN_TOP_LEFT, 0, 0);
-    s_pn_r_val = rotulo(c, &gb_font_24, COR_TEXTO, radionet_ok() ? "Parada" : "Indisponível");
+    s_pn_r_val = rotulo(c, &gb_font_24, COR_TEXTO, radionet_ok() ? "Parada" : radionet_segura() ? "Desligada" : "Indisponível");
     lv_obj_set_size(s_pn_r_val, 180, 30);
     lv_label_set_long_mode(s_pn_r_val, LV_LABEL_LONG_CLIP);
     lv_obj_align(s_pn_r_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
@@ -734,7 +741,7 @@ static void r_criar_cod(void)
 }
 
 // ---------------------------------------------------------------- ajustes da rádio
-static lv_obj_t *s_aj_cod, *s_aj_dono, *s_aj_bt, *s_aj_ctl, *s_aj_esp;
+static lv_obj_t *s_aj_cod, *s_aj_dono, *s_aj_bt, *s_aj_ctl, *s_aj_esp, *s_aj_mem;
 static void r_saida_cb(lv_event_t *e)
 {
     uint16_t i = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
@@ -779,6 +786,9 @@ static void r_atualizar_aj(const radio_t *r)
     else if (lig_ha()) snprintf(t, sizeof t, "Bluetooth da rádio, plaquinha %s", lig_versao());
     else snprintf(t, sizeof t, "Bluetooth da rádio, sem resposta");
     r_por(s_aj_esp, t);
+    snprintf(t, sizeof t, "Livre: %u KB, mínimo %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
+             (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024));
+    r_por(s_aj_mem, t);
 }
 static lv_obj_t *r_linha_b(lv_obj_t *lista, int h, const char *tit, const char *bt, int w, lv_event_cb_t cb)   // devolve a descrição
 {
@@ -812,6 +822,7 @@ static void r_criar_aj(void)
     lv_label_set_text(r_linha_b(l, 92, "Lista do app", "Baixar", 170, r_baixar_cb), "Vai buscar as rádios outra vez");
     s_aj_ctl = r_linha_b(l, 92, "Controle pelo telefone", "Abrir", 170, r_ver_ctl);
     s_aj_esp = r_linha_b(l, 92, "ESP32 dos fios", "Mudar", 170, r_esp_cb);
+    s_aj_mem = lv_obj_get_child(linha(l, 80, "Memória interna", " "), 1);
 }
 
 // ---------------------------------------------------------------- 2 vezes por segundo

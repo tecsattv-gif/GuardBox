@@ -145,6 +145,8 @@ bool controle_ip(char *o, size_t n);
 
 // cola.c
 void radionet_iniciar(void);             // chamar com a NVS e o som prontos; não espera por nada
+bool radionet_segura(void);              // desligada de vez depois de quatro reinícios por erro
+void radionet_outra_vez(void);           // tenta outra vez no próximo arranque
 bool radionet_ok(void);                  // false = sem memória para as definições: a rádio não arrancou
 bool radionet_parou_sozinha(void);       // a placa reiniciou duas vezes com a rádio ligada: ficou parada
 bool radionet_esp_bluetooth(void);       // a ESP32 dos fios leva o som ao Bluetooth (senão, é a ponte antiga)
