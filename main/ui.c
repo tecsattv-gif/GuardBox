@@ -1094,23 +1094,21 @@ static void criar_painel(void)
     lv_obj_align(col, LV_ALIGN_TOP_RIGHT, -20, 62);
     lv_obj_clear_flag(col, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *lim = cartao(col, 0, 0, 270, 84);
-    lv_obj_set_style_pad_ver(lim, 10, 0);
-    lv_obj_t *lt = rotulo(lim, &gb_font_18, COR_FRACO, "Limite do caminhão");
-    lv_obj_align(lt, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_t *lim = cartao(col, 0, 0, 270, 52);
+    lv_obj_set_style_pad_ver(lim, 4, 0);
+    lv_obj_t *lt = rotulo(lim, &gb_font_18, COR_FRACO, "Limite");
+    lv_obj_align(lt, LV_ALIGN_LEFT_MID, 0, 0);
     char lbuf[24];
     snprintf(lbuf, sizeof lbuf, "%d km/h", g_cfg.limite_kmh);
     s_lim_valor = rotulo(lim, &gb_font_34, COR_TEXTO, lbuf);
-    lv_obj_align(s_lim_valor, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_align(s_lim_valor, LV_ALIGN_RIGHT_MID, 0, 0);
 
-    lv_obj_t *e = cartao(col, 0, 92, 270, 84);
-    lv_obj_set_style_pad_ver(e, 10, 0);
-    lv_obj_t *et = rotulo(e, &gb_font_18, COR_FRACO, "GPS");
-    lv_obj_align(et, LV_ALIGN_TOP_LEFT, 0, 0);
+    lv_obj_t *e = cartao(col, 0, 59, 270, 52);
+    lv_obj_set_style_pad_ver(e, 4, 0);
     s_estado = rotulo(e, &gb_font_18, COR_AMARELO, "Iniciando…");
     lv_obj_set_width(s_estado, 242);
     lv_label_set_long_mode(s_estado, LV_LABEL_LONG_WRAP);
-    lv_obj_align(s_estado, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+    lv_obj_align(s_estado, LV_ALIGN_LEFT_MID, 0, 0);
 
     criar_cartoes_painel(col);
     criar_rodape();
@@ -1345,10 +1343,12 @@ static void atualizar_circulo(const taco_info_t *t)
 }
 
 // cartões do painel (coluna da direita, por baixo do GPS): TacoGuard e SpeedGuard
+#include "radio/ui_radio.h"
+
 static void criar_cartoes_painel(lv_obj_t *col)
 {
-    lv_obj_t *t = cartao(col, 0, 184, 270, 84);
-    lv_obj_set_style_pad_ver(t, 10, 0);
+    lv_obj_t *t = cartao(col, 0, 118, 270, 74);
+    lv_obj_set_style_pad_ver(t, 8, 0);
     lv_obj_add_flag(t, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(t, lv_color_hex(0x232A32), LV_STATE_PRESSED);
     lv_obj_add_event_cb(t, abrir_taco, LV_EVENT_CLICKED, NULL);
@@ -1361,7 +1361,7 @@ static void criar_cartoes_painel(lv_obj_t *col)
     lv_label_set_long_mode(s_pn_taco_val, LV_LABEL_LONG_DOT);
     lv_obj_align(s_pn_taco_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
 
-    lv_obj_t *r = cartao(col, 0, 276, 270, 84);
+    lv_obj_t *r = cartao(col, 0, 199, 270, 82);
     lv_obj_set_style_pad_ver(r, 8, 0);
     lv_obj_add_flag(r, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(r, lv_color_hex(0x232A32), LV_STATE_PRESSED);
@@ -1374,6 +1374,8 @@ static void criar_cartoes_painel(lv_obj_t *col)
     lv_obj_set_size(s_pn_rad_val, 242, 44);   // nome do park em até duas linhas
     lv_label_set_long_mode(s_pn_rad_val, LV_LABEL_LONG_DOT);
     lv_obj_align(s_pn_rad_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+
+    r_cartao(col, 288, 72);
 }
 
 // ---------------------------------------------------------------- confirmação
@@ -2834,7 +2836,7 @@ static void criar_abertura(void)
     // textos
     lv_obj_t *nome = rotulo(t, &gb_font_56, COR_TEXTO, "GuardBox");
     lv_obj_align(nome, LV_ALIGN_TOP_MID, 0, 212);
-    lv_obj_t *sub = rotulo(t, &gb_font_24, COR_FRACO, "SpeedGuard  •  TacoGuard");
+    lv_obj_t *sub = rotulo(t, &gb_font_24, COR_FRACO, "SpeedGuard  •  TacoGuard  •  Rádio");
     lv_obj_align(sub, LV_ALIGN_TOP_MID, 0, 282);
 
     lv_obj_t *barra = lv_bar_create(t);
@@ -2892,6 +2894,7 @@ void ui_start(const char *versao)
     criar_caixa_ota();
     criar_taco();
     criar_radar();
+    criar_radio();
     criar_sobreposicoes();
     lv_timer_create(atualizar_estados, 300, NULL);
     lv_timer_create(atualizar_extra, 500, NULL);

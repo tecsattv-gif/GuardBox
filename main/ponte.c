@@ -373,13 +373,15 @@ bool ponte_tacho_pela_placa(void)
     return s_tp_ult && esp_timer_get_time() - s_tp_ult < 10000000;
 }
 
-void ponte_iniciar(void)
+void ponte_iniciar(bool com_fios)
 {
     s_mx = xSemaphoreCreateMutex();
     s_tx = xSemaphoreCreateMutex();
     s_http_mx = xSemaphoreCreateMutex();
     s_http_fim = xSemaphoreCreateBinary();
     snprintf(s_info.estado, sizeof s_info.estado, "-");
+    xTaskCreate(tarefa_tel_propria, "tel", 6144, NULL, 5, NULL);
+    if (!com_fios) return;
     const uart_config_t cfg = {
         .baud_rate = PONTE_BAUD,
         .data_bits = UART_DATA_8_BITS,
@@ -398,7 +400,6 @@ void ponte_iniciar(void)
     gpio_pullup_en(PONTE_RX);
     s_iniciada = true;
     xTaskCreate(tarefa, "ponte", 6144, NULL, 7, NULL);
-    xTaskCreate(tarefa_tel_propria, "tel", 6144, NULL, 5, NULL);
     ESP_LOGI(TAG, "à escuta da ponte (TX GPIO%d, RX GPIO%d, %d baud)", PONTE_TX, PONTE_RX, PONTE_BAUD);
 }
 
