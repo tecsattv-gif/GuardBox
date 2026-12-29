@@ -15,7 +15,7 @@
 
 #define TAG "radionet"
 volatile bool g_wifi;
-static bool s_ok, s_sozinha, s_bt;
+static bool s_ok, s_sozinha, s_bt, s_segura;
 
 int num_ler(const char *k, int p)
 {
@@ -56,6 +56,8 @@ static bool abrir_nvs(void)
 }
 
 bool radionet_ok(void) { return s_ok; }
+bool radionet_segura(void) { return s_segura; }
+void radionet_outra_vez(void) { num_gravar("quedas", 0); }
 bool radionet_parou_sozinha(void) { return s_sozinha; }
 bool radionet_esp_bluetooth(void) { return s_bt; }
 void radionet_esp_por(bool b) { num_gravar("espbt", b); }
@@ -63,11 +65,12 @@ void radionet_esp_por(bool b) { num_gravar("espbt", b); }
 // de 100 em 100 ms
 static void passo(void *x)
 {
-    int era = num_ler("liga", 0), bem = 0;
+    int era = num_ler("liga", 0), t10 = 0;
     while (true) {
         vTaskDelay(pdMS_TO_TICKS(100));
         g_wifi = wifi_proprio_ligado();
         controle_passo();
+        if (t10 < 6000 && ++t10 == 6000) num_gravar("quedas", 0);   // 10 minutos sem problema
         audio_musica_passo();
         // o programa novo do GuardBox tem a internet só para ele; a música volta a seguir
         static bool pausa;
@@ -76,8 +79,7 @@ static void passo(void *x)
         else if (!baixa && pausa) { pausa = false; radio_tocar(true); }
         if (pausa) continue;
         int t = radio_a_tocar();
-        if (t != era) { era = t; bem = 0; num_gravar("liga", t); if (t) s_sozinha = false; }
-        if (t && bem < 6000 && ++bem == 6000) num_gravar("quedas", 0);   // 10 minutos a tocar sem problema
+        if (t != era) { era = t; num_gravar("liga", t); if (t) s_sozinha = false; }
     }
 }
 
@@ -96,15 +98,14 @@ void radionet_iniciar(void)
     if (!abrir_nvs()) { ESP_LOGE(TAG, "sem lugar para as definições: a rádio fica desligada"); return; }
     s_ok = true;
     s_bt = num_ler("espbt", 1) != 0;
-    // Os radares e o tacógrafo vêm primeiro: se a placa reiniciar por erro duas vezes com a rádio ligada, a rádio fica parada.
+    // Os radares e o tacógrafo vêm primeiro. Reinícios por erro com menos de 10 minutos entre eles: ao segundo a rádio
+    // fica parada; ao quarto nem arranca (nem tarefas, nem telas), até se tocar no cartão dela.
     esp_reset_reason_t m = esp_reset_reason();
     bool erro = m == ESP_RST_PANIC || m == ESP_RST_INT_WDT || m == ESP_RST_TASK_WDT || m == ESP_RST_WDT || m == ESP_RST_CPU_LOCKUP;
-    if (erro && num_ler("liga", 0)) {
-        int q = num_ler("quedas", 0) + 1;
-        if (q >= 2) { num_gravar("liga", 0); s_sozinha = true; q = 0; }
-        num_gravar("quedas", q);
-        ESP_LOGW(TAG, "a placa reiniciou por erro com a rádio ligada%s", s_sozinha ? ": fica parada" : "");
-    }
+    int q = num_ler("quedas", 0);
+    if (erro) num_gravar("quedas", ++q);
+    if (erro && q >= 2 && num_ler("liga", 0)) { num_gravar("liga", 0); s_sozinha = true; }
+    if (q >= 4) { ESP_LOGE(TAG, "a placa reiniciou por erro %d vezes: a rádio não arranca", q); s_ok = false; s_segura = true; return; }
     lista_iniciar();
     busca_iniciar();
     mist_iniciar();
@@ -113,6 +114,6 @@ void radionet_iniciar(void)
     nuvem_pedir(60);
     // As pilhas da rádio ficam na PSRAM: a memória interna é do Wi-Fi, e a falta dela reinicia a placa.
     // Com o programa a correr da PSRAM (SPIRAM_XIP_FROM_PSRAM) isto é seguro mesmo a gravar na flash.
-    xTaskCreatePinnedToCoreWithCaps(passo, "rd_passo", 6144, NULL, 3, NULL, 1, MALLOC_CAP_SPIRAM);
-    xTaskCreatePinnedToCoreWithCaps(servico, "rd_serv", 8192, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(passo, "rd_passo", 12288, NULL, 3, NULL, 1, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(servico, "rd_serv", 16384, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
 }

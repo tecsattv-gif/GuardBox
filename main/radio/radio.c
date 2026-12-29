@@ -572,6 +572,6 @@ void radio_iniciar(void)
     escolher(num_ler("atual", 0));
     s_tocar = num_ler("liga", 0) != 0;   // volta como estava
     if (radionet_esp_bluetooth()) lig_iniciar();
-    xTaskCreatePinnedToCoreWithCaps(tarefa_rede, "rd_rede", 8192, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
-    xTaskCreatePinnedToCoreWithCaps(tarefa_som, "rd_som", 8192, NULL, 8, NULL, 1, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(tarefa_rede, "rd_rede", 16384, NULL, 4, NULL, 1, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(tarefa_som, "rd_som", 32768, NULL, 8, NULL, 1, MALLOC_CAP_SPIRAM);
 }

@@ -230,3 +230,10 @@ bool lvgl_glue_start(bool run_service_task)
              LV_HOR, LV_VER);
     return true;
 }
+
+/* memória dos objetos do LVGL (ver lv_psram.h) */
+#include "lv_psram.h"
+#include "esp_heap_caps.h"
+void *gb_lv_alloc(size_t n) { return heap_caps_malloc_prefer(n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT); }
+void *gb_lv_realloc(void *p, size_t n) { return heap_caps_realloc_prefer(p, n, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_8BIT); }
+void gb_lv_free(void *p) { heap_caps_free(p); }

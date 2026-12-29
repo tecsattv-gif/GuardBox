@@ -22,7 +22,13 @@ static int64_t s_r_msg_ate;
 
 static void r_por(lv_obj_t *l, const char *t) { if (strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t); }
 static void r_avisar(const char *t) { snprintf(s_r_msg, sizeof s_r_msg, "%s", t); s_r_msg_ate = esp_timer_get_time() + 5000000; }
-static void r_abrir(lv_event_t *e)  { (void)e; if (radionet_ok()) ir_para(s_r_tela, true); }
+static void r_outra_vez(void) { radionet_outra_vez(); esp_restart(); }
+static void r_abrir(lv_event_t *e)
+{
+    (void)e;
+    if (radionet_ok()) ir_para(s_r_tela, true);
+    else if (radionet_segura()) confirmar("Rádio desligada", "A placa reiniciou por erro várias vezes\ne a rádio foi desligada.\nLigar outra vez? O aparelho reinicia.", r_outra_vez);
+}
 static void r_voltar(lv_event_t *e) { (void)e; ir_para(s_r_tela, false); }
 static void r_voltar_aj(lv_event_t *e) { (void)e; ir_para(s_r_aj_t, false); }
 static void r_voltar_lista(lv_event_t *e) { (void)e; ir_para(s_r_lista_t, false); }
@@ -60,7 +66,7 @@ static void r_cartao(lv_obj_t *col, int y, int h)
     lv_obj_set_size(s_pn_r_tit, 180, 22);
     lv_label_set_long_mode(s_pn_r_tit, LV_LABEL_LONG_CLIP);
     lv_obj_align(s_pn_r_tit, LV_ALIGN_TOP_LEFT, 0, 0);
-    s_pn_r_val = rotulo(c, &gb_font_24, COR_TEXTO, radionet_ok() ? "Parada" : "Indisponível");
+    s_pn_r_val = rotulo(c, &gb_font_24, COR_TEXTO, radionet_ok() ? "Parada" : radionet_segura() ? "Desligada" : "Indisponível");
     lv_obj_set_size(s_pn_r_val, 180, 30);
     lv_label_set_long_mode(s_pn_r_val, LV_LABEL_LONG_CLIP);
     lv_obj_align(s_pn_r_val, LV_ALIGN_BOTTOM_LEFT, 0, 0);
