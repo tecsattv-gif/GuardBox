@@ -5,6 +5,7 @@
 #include "../lvgl_glue.h"
 #include <ctype.h>
 #include "esp_system.h"
+#include "esp_heap_caps.h"
 LV_FONT_DECLARE(rn_28);
 #define CORACAO "\xEF\x80\x84"
 #define COR_BOTAO lv_color_hex(0x2A323B)
@@ -740,7 +741,7 @@ static void r_criar_cod(void)
 }
 
 // ---------------------------------------------------------------- ajustes da rádio
-static lv_obj_t *s_aj_cod, *s_aj_dono, *s_aj_bt, *s_aj_ctl, *s_aj_esp;
+static lv_obj_t *s_aj_cod, *s_aj_dono, *s_aj_bt, *s_aj_ctl, *s_aj_esp, *s_aj_mem;
 static void r_saida_cb(lv_event_t *e)
 {
     uint16_t i = lv_btnmatrix_get_selected_btn(lv_event_get_target(e));
@@ -785,6 +786,9 @@ static void r_atualizar_aj(const radio_t *r)
     else if (lig_ha()) snprintf(t, sizeof t, "Bluetooth da rádio, plaquinha %s", lig_versao());
     else snprintf(t, sizeof t, "Bluetooth da rádio, sem resposta");
     r_por(s_aj_esp, t);
+    snprintf(t, sizeof t, "Livre: %u KB, mínimo %u KB", (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
+             (unsigned)(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024));
+    r_por(s_aj_mem, t);
 }
 static lv_obj_t *r_linha_b(lv_obj_t *lista, int h, const char *tit, const char *bt, int w, lv_event_cb_t cb)   // devolve a descrição
 {
@@ -818,6 +822,7 @@ static void r_criar_aj(void)
     lv_label_set_text(r_linha_b(l, 92, "Lista do app", "Baixar", 170, r_baixar_cb), "Vai buscar as rádios outra vez");
     s_aj_ctl = r_linha_b(l, 92, "Controle pelo telefone", "Abrir", 170, r_ver_ctl);
     s_aj_esp = r_linha_b(l, 92, "ESP32 dos fios", "Mudar", 170, r_esp_cb);
+    s_aj_mem = lv_obj_get_child(linha(l, 80, "Memória interna", " "), 1);
 }
 
 // ---------------------------------------------------------------- 2 vezes por segundo

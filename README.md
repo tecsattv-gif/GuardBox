@@ -157,10 +157,11 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
-- **v0.9.1** – **reinícios ao ligar a rádio.** Na 0.9.0 a placa reiniciava quando a rádio começava a tocar. A causa ainda não está confirmada; esta versão tira as duas suspeitas mais fortes:
-  - **pilhas maiores** nas tarefas da rádio (som: de 8 para 32 KB, na PSRAM);
-  - **mais memória interna livre** para o Wi-Fi: os objetos de todas as telas passam para a PSRAM (`main/lv_psram.h`) e cada ligação guarda metade do que guardava à espera (16 KB).
+- **v0.9.1** – **reinícios com a rádio a tocar.** O registo da placa confirmou a causa: a memória interna acabava (5 KB livres) e a biblioteca do Wi-Fi reiniciava a placa (`transport_drv_sta_tx`). Os objetos das telas da rádio ocupavam essa memória.
+  - Os objetos de **todas as telas** passam para a PSRAM (`main/lv_psram.h`), e cada ligação à internet guarda metade do que guardava à espera (16 KB).
+  - Pilhas maiores nas tarefas da rádio, também na PSRAM.
   - Proteção mais forte: ao quarto reinício seguido a rádio nem arranca.
+  - Nos Ajustes da rádio aparece a memória interna livre.
 - **v0.9.0** – **rádio pela internet** com lista do app, favoritas, busca, equalizador, Bluetooth e controle pelo telefone (ver acima). Os cartões do painel ficaram mais baixos para caber o da rádio. As telas e a mistura do som com os avisos foram testadas no computador; na placa ainda não.
 - **v0.8.34** – **reinícios inesperados.** Na 0.8.33 a placa reiniciou sozinha duas vezes numa viagem. A causa ainda não está confirmada; esta versão tira o suspeito mais provável e passa a registar o motivo.
   - **Mais memória interna livre:** as ligações seguras à internet passam para a PSRAM e a temperatura deixa de ter tarefa própria. A biblioteca do Wi-Fi (ESP-Hosted) reinicia a placa quando fica sem memória interna ou perde a comunicação com o ESP32-C6.
