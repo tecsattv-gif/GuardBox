@@ -40,7 +40,7 @@ O cartão **Rádio** do painel abre a rádio; o botão do cartão liga e para se
 - **Avisos dos radares e do tacógrafo:** saem **sempre** no alto-falante da placa. Com o Bluetooth ligado saem também lá, com a música mais baixa enquanto falam. No Bluetooth chegam um pouco depois. Se o rádio do caminhão estiver noutra fonte, ouvem-se só na placa.
 - **Internet:** só pelo Wi-Fi da própria placa. Enquanto baixa um programa novo do GuardBox, a música faz uma pausa.
 
-**Proteção:** a rádio corre à parte e com a memória grande (PSRAM). Começa desligada e volta como estava. Se a placa reiniciar por erro duas vezes com a rádio ligada, a rádio fica parada e o painel diz porquê; radares e tacógrafo continuam.
+**Proteção:** a rádio corre à parte e com a memória grande (PSRAM). Começa desligada e volta como estava. Com reinícios por erro seguidos (menos de 10 minutos entre eles), ao segundo a rádio fica parada e ao quarto nem arranca: o cartão diz "Desligada" e volta a ligar-se tocando nele. Radares e tacógrafo continuam.
 
 **Memória:** as definições da rádio ficam nos últimos 256 KB da partição `storage`, longe das jornadas do TacoGuard. A tabela de partições é a mesma, por isso a atualização pela internet serve.
 
@@ -157,6 +157,10 @@ Tela deitada (800×480):
 
 - **v0.1.0** – teste do GPS: configura o M10 (115200 baud, 10 Hz, modo automóvel, GPS+Galileo+GLONASS+BeiDou) e mostra velocidade, satélites e posição no monitor série USB.
 - **v0.2.0** – tela ligada: ST7701S por MIPI-DSI (2 vias, 500 Mbps), toque GT911, LVGL 8.3 deitado com rotação por hardware (PPA); tela de abertura e painel de velocidade; GPS no conector INPUT (GPIO37/38); tabela de partições com duas áreas de programa (para a atualização pelo ar); ESP-IDF 5.5.
+- **v0.9.1** – **reinícios ao ligar a rádio.** Na 0.9.0 a placa reiniciava quando a rádio começava a tocar. A causa ainda não está confirmada; esta versão tira as duas suspeitas mais fortes:
+  - **pilhas maiores** nas tarefas da rádio (som: de 8 para 32 KB, na PSRAM);
+  - **mais memória interna livre** para o Wi-Fi: os objetos de todas as telas passam para a PSRAM (`main/lv_psram.h`) e cada ligação guarda metade do que guardava à espera (16 KB).
+  - Proteção mais forte: ao quarto reinício seguido a rádio nem arranca.
 - **v0.9.0** – **rádio pela internet** com lista do app, favoritas, busca, equalizador, Bluetooth e controle pelo telefone (ver acima). Os cartões do painel ficaram mais baixos para caber o da rádio. As telas e a mistura do som com os avisos foram testadas no computador; na placa ainda não.
 - **v0.8.34** – **reinícios inesperados.** Na 0.8.33 a placa reiniciou sozinha duas vezes numa viagem. A causa ainda não está confirmada; esta versão tira o suspeito mais provável e passa a registar o motivo.
   - **Mais memória interna livre:** as ligações seguras à internet passam para a PSRAM e a temperatura deixa de ter tarefa própria. A biblioteca do Wi-Fi (ESP-Hosted) reinicia a placa quando fica sem memória interna ou perde a comunicação com o ESP32-C6.
