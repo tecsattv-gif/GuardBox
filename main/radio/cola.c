@@ -9,6 +9,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 #include "nvs_flash.h"
 #include <string.h>
 
@@ -110,6 +111,8 @@ void radionet_iniciar(void)
     radio_iniciar();
     controle_iniciar();
     nuvem_pedir(60);
-    xTaskCreatePinnedToCore(passo, "rd_passo", 6144, NULL, 3, NULL, 1);
-    xTaskCreatePinnedToCore(servico, "rd_serv", 8192, NULL, 2, NULL, 1);
+    // As pilhas da rádio ficam na PSRAM: a memória interna é do Wi-Fi, e a falta dela reinicia a placa.
+    // Com o programa a correr da PSRAM (SPIRAM_XIP_FROM_PSRAM) isto é seguro mesmo a gravar na flash.
+    xTaskCreatePinnedToCoreWithCaps(passo, "rd_passo", 6144, NULL, 3, NULL, 1, MALLOC_CAP_SPIRAM);
+    xTaskCreatePinnedToCoreWithCaps(servico, "rd_serv", 8192, NULL, 2, NULL, 1, MALLOC_CAP_SPIRAM);
 }

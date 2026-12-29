@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "freertos/idf_additions.h"
 
 #define AV_N (44100 * 16)          // 16 s de avisos à espera, mono
 static int16_t *s_av;
@@ -78,6 +79,6 @@ void mist_iniciar(void)
     s_av = heap_caps_malloc(AV_N * sizeof *s_av, MALLOC_CAP_SPIRAM);
     s_mx = xSemaphoreCreateMutex();
     if (!s_av || !s_mx) return;
-    xTaskCreatePinnedToCore(tarefa, "rd_aviso", 3072, NULL, 6, NULL, 1);
+    xTaskCreatePinnedToCoreWithCaps(tarefa, "rd_aviso", 3072, NULL, 6, NULL, 1, MALLOC_CAP_SPIRAM);
     audio_copiar_avisos(mist_aviso);
 }

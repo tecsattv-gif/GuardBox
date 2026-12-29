@@ -14,6 +14,8 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
 
 #define TAG "fios"
 #define PORTA UART_NUM_2      // a da ponte antiga; o GPS usa a 1
@@ -193,7 +195,7 @@ static void tarefa(void *x)
                              .stop_bits = UART_STOP_BITS_1, .flow_ctrl = UART_HW_FLOWCTRL_DISABLE, .source_clk = UART_SCLK_DEFAULT};
     if (uart_driver_install(PORTA, 1024, 4096, 0, NULL, 0) != ESP_OK || uart_param_config(PORTA, &c) != ESP_OK) {
         ESP_LOGE(TAG, "a porta dos fios não abriu: a rádio fica sem Bluetooth");
-        vTaskDelete(NULL);
+        while (true) vTaskDelay(portMAX_DELAY);
     }
     uart_set_rx_timeout(PORTA, 2);
     static uint8_t b[128];
@@ -277,7 +279,7 @@ void lig_iniciar(void)
 {
     esp_register_shutdown_handler(calar);
     s_saida = num_ler("saida", 0);
-    xTaskCreatePinnedToCore(tarefa, "rd_fios", 4096, NULL, 7, NULL, 1);
+    xTaskCreatePinnedToCoreWithCaps(tarefa, "rd_fios", 4096, NULL, 7, NULL, 1, MALLOC_CAP_SPIRAM);
 }
 
 void lig_diz(char *o, size_t n)
